@@ -20,7 +20,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import HermesApiClient, HermesConnectionError, HermesAuthError, HermesApiError
-from .const import DOMAIN, PLATFORMS
+from .const import DOMAIN, ALL_PLATFORMS, DEFAULT_PLATFORMS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -289,7 +289,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Forward discovery so Hermes gateway gets HA events
     # (Hermes HomeAssistant adapter watches state_changed via WebSocket)
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    #
+    # Opt-in platforms: by default only "conversation" is registered so a
+    # bare install gives you the voice/Assist agent + 3 services without
+    # flooding HA with diagnostic sensors and control buttons. Users can
+    # enable additional platforms via the config entry's Options flow
+    # (entry.options["platforms"]). Valid values are any subset of
+    # ALL_PLATFORMS. Unknown platforms are silently ignored.
+    enabled_platforms = entry.options.get("platforms") or DEFAULT_PLATFORMS
+    enabled_platforms = [p for p in enabled_platforms if p in ALL_PLATFORMS]
+    _LOGGER.info(
+        "Hermes Assistant: enabling platforms %s (entry.options=%s)",
+        enabled_platforms,
+        dict(entry.options),
+    )
+    await hass.config_entries.async_forward_entry_setups(entry, enabled_platforms)
 
     return True
 
@@ -298,7 +312,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     _LOGGER.info("Unloading Hermes Assistant")
 
-    unload_ok = await hass.config_entries.async_unload_entry_setups(entry, PLATFORMS)
+    # Use the same platform set we forwarded at setup time so we don't try
+    # to unload platforms that were never registered (which raises).
+    enabled_platforms = entry.options.get("platforms") or DEFAULT_PLATFORMS
+    enabled_platforms = [p for p in enabled_platforms if p in ALL_PLATFORMS]
+    unload_ok = await hass.config_entries.async_unload_entry_setups(entry, enabled_platforms)
 
     if unload_ok:
         entry_data = hass.data[DOMAIN].pop(entry.entry_id, {})
