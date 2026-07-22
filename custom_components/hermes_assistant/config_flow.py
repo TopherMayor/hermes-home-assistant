@@ -6,9 +6,17 @@ import re
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_NAME, CONF_URL
+from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN, DEFAULT_NAME, DEFAULT_URL, DEFAULT_PORT
+from .const import (
+    DOMAIN,
+    DEFAULT_NAME,
+    DEFAULT_URL,
+    DEFAULT_PORT,
+    ALL_PLATFORMS,
+    DEFAULT_PLATFORMS,
+)
 
 # Re-use the HermesApiClient for connection testing
 from .api import HermesApiClient, HermesConnectionError, HermesAuthError
@@ -141,3 +149,61 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 "poll_interval": 30,
             },
         )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        """Return the options flow handler."""
+        return HermesOptionsFlow(config_entry)
+
+
+class HermesOptionsFlow(config_entries.OptionsFlow):
+    """Options flow: let users toggle which platforms are enabled.
+
+    Default install is "conversation only" — this is enough to wire up HA
+    Voice / Assist and use the three services from automations. Enabling the
+    other platforms brings in 30+ diagnostic entities (sensors, buttons,
+    binary sensors, event entities) which most users do not want polluting
+    their dashboard.
+    """
+
+    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
+        """Initialize the options flow."""
+        self.config_entry = config_entry
+
+    async def async_step_init(self, user_input: dict = None):
+        """Manage the options."""
+        if user_input is not None:
+            # `user_input["platforms"]` is the set of platforms the user wants
+            # enabled. Default keeps "conversation" on; user can add others.
+            requested = user_input.get("platforms") or DEFAULT_PLATFORMS
+            # Always keep "conversation" — it powers the Assist agent.
+            if "conversation" not in requested:
+                requested = list(requested) + ["conversation"]
+            # Drop anything we don't recognise.
+            requested = [p for p in requested if p in ALL_PLATFORMS]
+            return self.async_create_entry(title="", data={"platforms": requested})
+
+        current = self.config_entry.options.get("platforms") or DEFAULT_PLATFORMS
+
+        # Build a multi-select schema. "conversation" is always-on and shown
+        # as a disabled checkbox so the user knows it can't be turned off.
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    "platforms",
+                    default=current,
+                ): cv.multi_select(
+                    {
+                        # Conversation is always-on — explained in description
+                        "conversation": "Conversation agent (always on)",
+                        "sensor": "Diagnostic sensors (model, context, uptime, ...)",
+                        "binary_sensor": "Online/offline binary sensors",
+                        "button": "Control buttons (Refresh, Health Check, Clear, Restart)",
+                        "event": "Run lifecycle event entities",
+                    }
+                ),
+            }
+        )
+
+        return self.async_show_form(step_id="init", data_schema=schema)

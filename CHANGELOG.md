@@ -5,6 +5,59 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-07-22
+
+### Changed — BREAKING (but with safe default)
+- **Default install is now slim.** Only the `conversation` platform is
+  registered out of the box. This gives users the HA Voice / Assist
+  agent + 3 services (hermes_conversation, hermes_send_message,
+  hermes_trigger_run) without flooding their HA instance with 30+
+  diagnostic entities (sensors, binary_sensors, buttons, event entities).
+- `manifest.json` now declares `supported_platforms: ["conversation"]`
+  only. Other platforms must be opted in via the new Options flow.
+- `PLATFORMS` constant is still the full list (for backwards compat with
+  any code that imports it), but is no longer used for platform
+  forwarding.
+
+### Added
+- `entry.options["platforms"]` controls which platforms get registered.
+  Default is `["conversation"]`. Users can enable the full set:
+  ```yaml
+  options:
+    platforms:
+      - conversation
+      - sensor
+      - binary_sensor
+      - button
+      - event
+  ```
+  Or via the UI: Settings → Devices & Services → Hermes Assistant →
+  ⋮ → Configure → enable platforms.
+- New `HermesOptionsFlow` config-flow class with a multi-select step
+  showing what each platform brings in.
+- `const.py` adds `ALL_PLATFORMS` and `DEFAULT_PLATFORMS` constants.
+
+### Rationale
+- `manifest.json: supported_platforms` is what HA uses to auto-load
+  platforms — even if `async_forward_entry_setups` is skipped in code,
+  HA loads anything declared here. Slimming the manifest is the only
+  way to actually prevent entity creation at install time.
+- The Coordinator in v0.2.0 polls `/health/detailed` for sensor data.
+  Hermes's `/health/detailed` endpoint doesn't return all the sensor
+  keys (e.g. `context_pct`, `rss_mb`, `error_count`), so those
+  sensors perpetually show `unknown` — cluttering the dashboard
+  without adding signal. With the slim default, users opt in only if
+  they actually want the diagnostic view.
+- `conversation` is always-on: it powers the HA Voice / Assist agent
+  and is required for any actual voice control.
+
+### Migration
+Existing v0.2.0 installations keep all their entities (HA restores them
+from `entity_registry` on restart). To slim an existing entry, either:
+1. Delete the integration and re-add (gets the new slim default), or
+2. Open the integration's Options and disable all platforms except
+   `conversation`, then restart HA Core.
+
 ## [0.1.9] - 2026-06-17
 
 ### Changed
