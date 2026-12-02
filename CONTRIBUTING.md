@@ -22,13 +22,12 @@ python3 -m venv .venv
 source .venv/bin/activate
 
 # Install dev dependencies
-pip install ruff flake8 mypy pytest pytest-asyncio pytest-cov \
-    aioresponses types-aiohttp types-python-dateutil
+pip install ".[dev]"
 
 # Run linting
 ruff check .
-flake8 custom_components/hermes_assistant/ --max-line-length=100
-mypy custom_components/hermes_assistant/ --ignore-missing-imports
+flake8 custom_components/hermes_assistant/ --max-line-length=100 --extend-ignore=E203,W503
+mypy custom_components/hermes_assistant/
 
 # Run tests
 pytest tests/ -v
@@ -38,15 +37,16 @@ pytest tests/ -v
 
 ```
 custom_components/hermes_assistant/
-├── __init__.py      # Services + platform setup
-├── api.py           # Hermes API client (HTTP, streaming, errors)
-├── config_flow.py   # Config entries UI
-├── const.py         # Constants (domain, defaults)
-├── conversation.py  # Assist conversation agent
-├── sensor.py        # Gateway health sensors
-├── manifest.json    # HA integration metadata
-└── www/
-    └── hermes-chat-card.js   # Lovelace chat card
+├── __init__.py
+├── api.py
+├── binary_sensor.py
+├── button.py
+├── config_flow.py
+├── const.py
+├── conversation.py
+├── event.py
+├── manifest.json
+└── sensor.py
 ```
 
 ## Making Changes
