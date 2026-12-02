@@ -1,0 +1,54 @@
+hermes_conversation:
+  name: Hermes conversation
+  description: Send a message to Hermes and wait for the response.
+  fields:
+    message:
+      name: Message
+      description: Text to send.
+      required: true
+      selector:
+        text:
+    agent_id:
+      name: Agent ID
+      description: Hermes agent id.
+      default: default
+      selector:
+        text:
+    conversation_id:
+      name: Conversation ID
+      description: Existing conversation to continue.
+      selector:
+        text:
+
+hermes_send_message:
+  name: Send message
+  description: Send a message through the Hermes responses API.
+  fields:
+    message:
+      name: Message
+      description: Text to send.
+      required: true
+      selector:
+        text:
+    session_id:
+      name: Session ID
+      description: Existing session to continue.
+      selector:
+        text:
+
+hermes_trigger_run:
+  name: Trigger run
+  description: Start a background Hermes run.
+  fields:
+    goal:
+      name: Goal
+      description: Goal for the background run.
+      required: true
+      selector:
+        text:
+    agent_id:
+      name: Agent ID
+      description: Hermes agent id.
+      default: default
+      selector:
+        text:

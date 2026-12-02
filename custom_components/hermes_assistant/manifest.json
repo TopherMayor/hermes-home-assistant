@@ -11,12 +11,5 @@
   "config_flow": true,
   "integration_type": "service",
   "iot_class": "local_polling",
-  "requirements": [],
-  "supported_platforms": [
-    "conversation",
-    "sensor",
-    "binary_sensor",
-    "button",
-    "event"
-  ]
+  "requirements": []
 }

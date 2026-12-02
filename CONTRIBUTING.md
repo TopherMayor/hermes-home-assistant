@@ -46,7 +46,8 @@ custom_components/hermes_assistant/
 ├── conversation.py
 ├── event.py
 ├── manifest.json
-└── sensor.py
+├── sensor.py
+└── services.yaml
 ```
 
 ## Making Changes
