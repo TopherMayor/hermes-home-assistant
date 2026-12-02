@@ -176,10 +176,14 @@ If you want the **Restart Gateway** button to work, add these to the integration
 | Field | Value |
 |-------|-------|
 | `ssh_host` | IP or hostname of the machine running Hermes (e.g. `192.168.1.<lan-ip>`) |
-| `ssh_user` | SSH username (default: `root`) |
-| `ssh_key_path` | Path to private SSH key (e.g. `/root/.ssh/id_rsa`) |
+| `ssh_user` | SSH username. Set this to a dedicated non-root user; if it is left empty, the button connects as `root` |
+| `ssh_key_path` | Path to the private SSH key used by Home Assistant |
 
 The SSH key must be authorized on the Hermes host.
+
+**Use a non-root account.** The button only needs to run `hermes gateway restart`. Create a dedicated user on the Hermes host that can run that command and nothing else. For example, add a `command="hermes gateway restart"` restriction to its entry in `authorized_keys`. The `root` fallback is kept so existing setups keep working, and may change in a future major version.
+
+These fields are not in the setup dialog. The Restart Gateway button appears only on config entries that already contain `ssh_host`.
 
 ---
 
