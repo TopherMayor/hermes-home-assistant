@@ -1,14 +1,12 @@
 """binary_sensor.py — Hermes gateway online/offline status sensors."""
 
 import logging
-from typing import Optional
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 
@@ -56,7 +54,7 @@ class HermesOnlineBinarySensor(CoordinatorEntity):
         return self.coordinator.last_update_success
 
     @property
-    def is_on(self) -> Optional[bool]:
+    def is_on(self) -> bool | None:
         """Return True if Hermes gateway is online."""
         if not self.coordinator.last_update_success:
             return False
@@ -114,7 +112,7 @@ class HermesConnectionQualitySensor(CoordinatorEntity):
         )
 
     @property
-    def is_on(self) -> Optional[bool]:
+    def is_on(self) -> bool | None:
         """Return True if connection quality is Good.
 
         Degraded if failure rate > 20% over the tracked polls.
@@ -163,7 +161,6 @@ async def async_setup_entry(
 ) -> bool:
     """Set up binary sensor entities for a config entry."""
     gateway_url = entry.data.get("gateway_url", "http://localhost:8642")
-    api_key = entry.data.get("api_key", "")
 
     # Get the coordinator from hass.data (set up in __init__.py)
     entry_data = hass.data[DOMAIN].get(entry.entry_id, {})

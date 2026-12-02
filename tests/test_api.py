@@ -1,204 +1,123 @@
-"""Tests for HermesApiClient (api.py)."""
+"""Tests for HermesApiClient against a local aiohttp test server."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Callable
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
-import aiohttp
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
-import sys
-import os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'custom_components', 'hermes_assistant'))
+from custom_components.hermes_assistant.api import (
+    HermesApiClient,
+    HermesApiError,
+    HermesAuthError,
+    HermesConnectionError,
+)
 
-from api import HermesApiClient, HermesConnectionError, HermesAuthError, HermesApiError
-
-
-class TestHermesApiClientInit:
-    """Test HermesApiClient initialization."""
-
-    def test_init_with_defaults(self):
-        """Test client initializes with correct defaults."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-        assert client.url == "http://localhost:8642"
-        assert client.api_key == "test-key"
-        assert client._session is None
-
-    def test_init_with_trailing_slash(self):
-        """Test URL stripping handles trailing slashes."""
-        client = HermesApiClient("http://localhost:8642/", "test-key")
-        assert client.url == "http://localhost:8642"
-
-    def test_init_custom_timeout(self):
-        """Test custom timeout is set."""
-        client = HermesApiClient("http://localhost:8642", "test-key", timeout=60)
-        assert client._timeout == 60
+Handler = Callable[[web.Request], web.StreamResponse]
 
 
-class TestHermesApiClientProperties:
-    """Test HermesApiClient property accessors."""
+@pytest.fixture
+async def gateway() -> AsyncIterator[Callable[..., object]]:
+    """Start a local server; call the fixture with route handlers to get a base URL."""
+    servers: list[TestServer] = []
+    requests: list[dict[str, object]] = []
 
-    def test_headers_includes_auth(self):
-        """Test Authorization header is set."""
-        client = HermesApiClient("http://localhost:8642", "my-secret-key")
-        assert client.headers["Authorization"] == "Bearer my-secret-key"
-        assert client.headers["Content-Type"] == "application/json"
+    async def start(routes: dict[tuple[str, str], Handler]) -> tuple[str, list]:
+        app = web.Application()
 
+        def record(handler: Handler) -> Handler:
+            async def wrapped(request: web.Request) -> web.StreamResponse:
+                requests.append({"headers": request.headers, "body": await request.text()})
+                return await handler(request)
 
-class TestHermesApiClientHealth:
-    """Test health check methods."""
+            return wrapped
 
-    @pytest.mark.asyncio
-    async def test_health_check_success(self):
-        """Test successful health check."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-        mock_response = AsyncMock()
-        mock_response.ok = True
-        mock_response.status = 200
-        mock_response.json = AsyncMock(return_value={"status": "ok"})
+        for (method, path), handler in routes.items():
+            app.router.add_route(method, path, record(handler))
+        server = TestServer(app)
+        await server.start_server()
+        servers.append(server)
+        return str(server.make_url("")).rstrip("/"), requests
 
-        with patch.object(client, '_request', new_callable=AsyncMock, return_value=mock_response):
-            result = await client.health_check()
-            assert result is mock_response
-
-    @pytest.mark.asyncio
-    async def test_health_check_connection_error(self):
-        """Test health check raises HermesConnectionError on connection failure."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-
-        with patch.object(client, '_request', side_effect=HermesConnectionError("Connection refused")):
-            with pytest.raises(HermesConnectionError):
-                await client.health_check()
+    yield start
+    for server in servers:
+        await server.close()
 
 
-class TestHermesApiClientChat:
-    """Test chat completion methods."""
+def _json(payload: object, status: int = 200) -> Handler:
+    async def handler(request: web.Request) -> web.StreamResponse:
+        return web.json_response(payload, status=status)
 
-    @pytest.mark.asyncio
-    async def test_chat_completions_success(self, sample_chat_response):
-        """Test successful chat completion request."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-        mock_response = AsyncMock()
-        mock_response.json = AsyncMock(return_value=sample_chat_response)
-        mock_response.raise_for_status = MagicMock()
-
-        with patch.object(client, '_request', new_callable=AsyncMock, return_value=mock_response):
-            result = await client.chat_completions(messages=[{"role": "user", "content": "Hello"}])
-            assert result == sample_chat_response
-
-    @pytest.mark.asyncio
-    async def test_chat_completions_with_model(self):
-        """Test chat completions with explicit model."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-        mock_response = AsyncMock()
-        mock_response.json = AsyncMock(return_value={"choices": []})
-        mock_response.raise_for_status = MagicMock()
-
-        with patch.object(client, '_request', new_callable=AsyncMock, return_value=mock_response) as mock_req:
-            await client.chat_completions(
-                messages=[{"role": "user", "content": "Hi"}],
-                model="minimax-m2.1"
-            )
-            call_args = mock_req.call_args
-            # verify model is passed in request body
-            body = call_args.kwargs.get('json', {})
-            assert body.get('model') == "minimax-m2.1"
-
-    @pytest.mark.asyncio
-    async def test_chat_completions_auth_failure(self):
-        """Test 401 raises HermesAuthError."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-
-        with patch.object(client, '_request', side_effect=HermesAuthError("Invalid token")):
-            with pytest.raises(HermesAuthError):
-                await client.chat_completions(messages=[{"role": "user", "content": "Hi"}])
+    return handler
 
 
-class TestHermesApiClientStreaming:
-    """Test streaming chat completion methods."""
+def _status(status: int, text: str = "") -> Handler:
+    async def handler(request: web.Request) -> web.StreamResponse:
+        return web.Response(status=status, text=text)
 
-    @pytest.mark.asyncio
-    async def test_streaming_response_success(self, sample_stream_chunk):
-        """Test successful streaming response parsing."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-
-        chunks = [
-            b'data: {"id":"1","choices":[{"delta":{"content":"Hello"}}]}\n\n',
-            b'data: {"id":"1","choices":[{"delta":{"content":" world"}}]}\n\n',
-            b'data: [DONE]\n\n',
-        ]
-
-        async def mock_generator():
-            for chunk in chunks:
-                yield chunk
-
-        mock_response = AsyncMock()
-        mock_response.content.iter_chunks = mock_generator
-
-        with patch.object(client, '_post_raw', new_callable=AsyncMock, return_value=mock_response):
-            collected = []
-            async for chunk in client.stream_chat_completions(messages=[{"role": "user", "content": "Hi"}]):
-                collected.append(chunk)
-            assert len(collected) == 3
-
-    @pytest.mark.asyncio
-    async def test_streaming_with_model_param(self):
-        """Test streaming passes model parameter correctly."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-
-        mock_response = AsyncMock()
-        mock_response.content.iter_chunks = AsyncMock(return_value=iter([]))
-
-        with patch.object(client, '_post_raw', new_callable=AsyncMock, return_value=mock_response) as mock_post:
-            await client.stream_chat_completions(
-                messages=[{"role": "user", "content": "Hi"}],
-                model="custom-model"
-            )
-            # verify model was in the JSON body sent
-            call_body = mock_post.call_args.kwargs.get('json', {})
-            assert call_body.get('model') == "custom-model"
+    return handler
 
 
-class TestHermesApiClientErrors:
-    """Test error handling in HermesApiClient."""
-
-    @pytest.mark.asyncio
-    async def test_connection_error_on_network_failure(self):
-        """Test HermesConnectionError raised on network errors."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-
-        with patch.object(client, '_request', side_effect=aiohttp.ClientError("Network error")):
-            with pytest.raises(HermesConnectionError):
-                await client.health_check()
-
-    @pytest.mark.asyncio
-    async def test_api_error_on_500_response(self):
-        """Test HermesApiError raised on 500 server errors."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-        mock_response = AsyncMock()
-        mock_response.status = 500
-
-        with patch.object(client, '_request', new_callable=AsyncMock, return_value=mock_response):
-            with pytest.raises(HermesApiError):
-                await client.health_check()
+def test_init_strips_trailing_slash() -> None:
+    client = HermesApiClient("http://gateway.test:8642/", "key")
+    assert client._gateway_url == "http://gateway.test:8642"
 
 
-class TestHermesApiClientTokenRefresh:
-    """Test token refresh mechanism."""
+def test_init_uses_env_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HERMES_API_KEY", "from-env")
+    assert HermesApiClient("http://gateway.test", "")._api_key == "from-env"
 
-    @pytest.mark.asyncio
-    async def test_set_api_key_updates_headers(self):
-        """Test setting new API key updates Authorization header."""
-        client = HermesApiClient("http://localhost:8642", "old-key")
-        assert client.headers["Authorization"] == "Bearer old-key"
 
-        await client.set_api_key("new-key")
-        assert client.api_key == "new-key"
-        assert client.headers["Authorization"] == "Bearer new-key"
+def test_ssl_verification_on_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HERMES_SSL_NO_VERIFY", raising=False)
+    assert HermesApiClient("http://gateway.test", "key")._get_ssl() is None
 
-    @pytest.mark.asyncio
-    async def test_close_session(self):
-        """Test session cleanup."""
-        client = HermesApiClient("http://localhost:8642", "test-key")
-        client._session = AsyncMock()
 
-        await client.close()
-        client._session.close.assert_called_once()
-        assert client._session is None
+async def test_get_health_success_sends_bearer_token(gateway) -> None:
+    url, requests = await gateway({("GET", "/health"): _json({"status": "ok"})})
+    result = await HermesApiClient(url, "test-key").async_get_health()
+    assert result == {"status": "ok"}
+    assert requests[0]["headers"]["Authorization"] == "Bearer test-key"
+
+
+async def test_get_health_empty_body_returns_empty_dict(gateway) -> None:
+    url, _ = await gateway({("GET", "/health"): _status(200)})
+    assert await HermesApiClient(url, "key").async_get_health() == {}
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_auth_errors(gateway, status: int) -> None:
+    url, _ = await gateway({("GET", "/health/detailed"): _status(status)})
+    with pytest.raises(HermesAuthError):
+        await HermesApiClient(url, "bad").async_get_detailed_health()
+
+
+async def test_server_error_raises_api_error(gateway) -> None:
+    url, _ = await gateway({("GET", "/health"): _status(500, "boom")})
+    with pytest.raises(HermesApiError, match="500"):
+        await HermesApiClient(url, "key").async_get_health()
+
+
+async def test_connection_error_is_wrapped(unused_tcp_port: int) -> None:
+    # Nothing listens on this freshly reserved loopback port.
+    client = HermesApiClient(f"http://127.0.0.1:{unused_tcp_port}", "key", timeout=5)
+    with pytest.raises(HermesConnectionError):
+        await client.async_get_health()
+
+
+async def test_trigger_run_returns_run_id_and_status(gateway) -> None:
+    url, requests = await gateway(
+        {("POST", "/v1/runs"): _json({"run_id": "r1", "status": "queued"})}
+    )
+    result = await HermesApiClient(url, "key").async_trigger_run("do it", session_key="s1")
+    assert result == {"run_id": "r1", "status": "queued"}
+    assert requests[0]["headers"]["X-Hermes-Session-Key"] == "s1"
+    assert requests[0]["body"] == '{"goal": "do it", "agent_id": "default"}'
+
+
+async def test_trigger_run_rate_limited(gateway) -> None:
+    url, _ = await gateway({("POST", "/v1/runs"): _status(429)})
+    with pytest.raises(HermesApiError, match="Rate limited"):
+        await HermesApiClient(url, "key").async_trigger_run("goal")

@@ -1,14 +1,10 @@
 """API client for the Hermes gateway OpenAI-compatible API server."""
 
-import asyncio
 import json
 import logging
 import os
 import ssl
-from typing import Any, Dict, List, Optional
-
-import urllib3.util
-from homeassistant.core import HomeAssistant
+from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,8 +50,8 @@ class HermesApiClient:
         self._api_key = api_key or os.getenv("HERMES_API_KEY", "")
         self._name = name
         self._timeout = timeout
-        self._session: Optional[asyncio.AbstractConnector] = None
-        self._ssl_context: Optional[ssl.SSLContext] = None
+        self._session: Any | None = None
+        self._ssl_context: ssl.SSLContext | None = None
 
         # Respect SSL env var
         if os.getenv("HERMES_SSL_NO_VERIFY") == "1":
@@ -63,15 +59,15 @@ class HermesApiClient:
             self._ssl_context.check_hostname = False
             self._ssl_context.verify_mode = ssl.CERT_NONE
 
-    def _get_ssl(self) -> Optional[ssl.SSLContext]:
+    def _get_ssl(self) -> ssl.SSLContext | None:
         return self._ssl_context
 
     async def _request(
         self,
         method: str,
         path: str,
-        json_data: Optional[Dict] = None,
-        timeout: Optional[int] = None,
+        json_data: dict | None = None,
+        timeout: int | None = None,
         stream: bool = False,
     ) -> Any:
         """Make an HTTP request to the Hermes API server."""
@@ -86,7 +82,7 @@ class HermesApiClient:
         if timeout is None:
             timeout = self._timeout
 
-        connector = aiohttp.TCPConnector(ssl=self._get_ssl())
+        connector = aiohttp.TCPConnector(ssl=self._get_ssl() or True)
         timeout_obj = aiohttp.ClientTimeout(total=timeout, sock_read=120)
 
         try:
@@ -117,10 +113,10 @@ class HermesApiClient:
                         return json.loads(text)
                     return None
 
-        except asyncio.TimeoutError:
-            raise HermesConnectionError(f"Request to {path} timed out after {timeout}s")
+        except TimeoutError as e:
+            raise HermesConnectionError(f"Request to {path} timed out after {timeout}s") from e
         except aiohttp.ClientError as e:
-            raise HermesConnectionError(f"Connection error for {path}: {e}")
+            raise HermesConnectionError(f"Connection error for {path}: {e}") from e
 
     async def async_close(self) -> None:
         """Close the HTTP session."""
@@ -132,17 +128,17 @@ class HermesApiClient:
     # Health & Status
     # -------------------------------------------------------------------------
 
-    async def async_get_health(self) -> Dict[str, Any]:
+    async def async_get_health(self) -> dict[str, Any]:
         """Get simple health status."""
         result = await self._request("GET", "/health")
         return result or {}
 
-    async def async_get_detailed_health(self) -> Dict[str, Any]:
+    async def async_get_detailed_health(self) -> dict[str, Any]:
         """Get detailed health status (includes model, context info)."""
         result = await self._request("GET", "/health/detailed")
         return result or {}
 
-    async def async_get_capabilities(self) -> Dict[str, Any]:
+    async def async_get_capabilities(self) -> dict[str, Any]:
         """Get gateway capabilities (model, features, runtime, etc.).
 
         Returns an empty dict on connection/auth errors.
@@ -153,7 +149,7 @@ class HermesApiClient:
         except (HermesConnectionError, HermesAuthError, HermesApiError):
             return {}
 
-    async def async_get_sessions(self) -> List[Dict[str, Any]]:
+    async def async_get_sessions(self) -> list[dict[str, Any]]:
         """Get list of all session records.
 
         Returns an empty list on connection/auth errors.
@@ -170,7 +166,7 @@ class HermesApiClient:
         except (HermesConnectionError, HermesAuthError, HermesApiError):
             return []
 
-    async def async_get_toolsets(self) -> List[Dict[str, Any]]:
+    async def async_get_toolsets(self) -> list[dict[str, Any]]:
         """Get list of configured toolsets with enabled/configured state."""
         try:
             result = await self._request("GET", "/v1/toolsets")
@@ -180,7 +176,7 @@ class HermesApiClient:
         except (HermesConnectionError, HermesAuthError, HermesApiError):
             return []
 
-    async def async_get_skills(self) -> List[Dict[str, Any]]:
+    async def async_get_skills(self) -> list[dict[str, Any]]:
         """Get list of loaded skills."""
         try:
             result = await self._request("GET", "/v1/skills")
@@ -190,7 +186,7 @@ class HermesApiClient:
         except (HermesConnectionError, HermesAuthError, HermesApiError):
             return []
 
-    async def async_get_status(self) -> Dict[str, Any]:
+    async def async_get_status(self) -> dict[str, Any]:
         """Get current gateway status (used by sensor entity)."""
         try:
             return await self.async_get_detailed_health()
@@ -208,9 +204,9 @@ class HermesApiClient:
         self,
         message: str,
         agent_id: str = "default",
-        conversation_id: Optional[str] = None,
+        conversation_id: str | None = None,
         stream: bool = False,
-        system_prompt: Optional[str] = None,
+        system_prompt: str | None = None,
     ) -> str:
         """Send a conversation message to Hermes.
 
@@ -263,9 +259,9 @@ class HermesApiClient:
     async def async_send_message(
         self,
         message: str,
-        session_id: Optional[str] = None,
+        session_id: str | None = None,
         stream: bool = False,
-    ) -> str:
+    ) -> Any:
         """Send a message via the OpenAI Responses API.
 
         This uses the /v1/responses endpoint which is stateful via
@@ -296,7 +292,7 @@ class HermesApiClient:
         headers["Authorization"] = f"Bearer {self._api_key}"
         headers["Content-Type"] = "application/json"
 
-        connector = aiohttp.TCPConnector(ssl=self._get_ssl())
+        connector = aiohttp.TCPConnector(ssl=self._get_ssl() or True)
         timeout_obj = aiohttp.ClientTimeout(total=self._timeout, sock_read=120)
 
         try:
@@ -321,10 +317,10 @@ class HermesApiClient:
                             return output[0].get("content", [{}])[0].get("text", "")
                         return str(data)
                     return ""
-        except asyncio.TimeoutError:
-            raise HermesConnectionError(f"Send message timed out after {self._timeout}s")
+        except TimeoutError as e:
+            raise HermesConnectionError(f"Send message timed out after {self._timeout}s") from e
         except aiohttp.ClientError as e:
-            raise HermesConnectionError(f"Connection error: {e}")
+            raise HermesConnectionError(f"Connection error: {e}") from e
 
     # -------------------------------------------------------------------------
     # Background Runs
@@ -334,8 +330,8 @@ class HermesApiClient:
         self,
         goal: str,
         agent_id: str = "default",
-        session_key: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        session_key: str | None = None,
+    ) -> dict[str, Any]:
         """Trigger a background Hermes agent run.
 
         Returns immediately with run_id. Use async_get_run_status()
@@ -362,7 +358,7 @@ class HermesApiClient:
         hdrs = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
         hdrs.update(headers)
 
-        connector = aiohttp.TCPConnector(ssl=self._get_ssl())
+        connector = aiohttp.TCPConnector(ssl=self._get_ssl() or True)
         timeout_obj = aiohttp.ClientTimeout(total=30)
 
         try:
@@ -381,22 +377,22 @@ class HermesApiClient:
                         "run_id": data.get("run_id", ""),
                         "status": data.get("status", "unknown"),
                     }
-        except asyncio.TimeoutError:
-            raise HermesConnectionError("Run trigger timed out")
+        except TimeoutError as e:
+            raise HermesConnectionError("Run trigger timed out") from e
         except aiohttp.ClientError as e:
-            raise HermesConnectionError(f"Connection error: {e}")
+            raise HermesConnectionError(f"Connection error: {e}") from e
 
-    async def async_get_run_status(self, run_id: str) -> Dict[str, Any]:
+    async def async_get_run_status(self, run_id: str) -> dict[str, Any]:
         """Get the status of a background run."""
         result = await self._request("GET", f"/v1/runs/{run_id}")
         return result or {}
 
-    async def async_approve_run(self, run_id: str) -> Dict[str, Any]:
+    async def async_approve_run(self, run_id: str) -> dict[str, Any]:
         """Approve a pending run (for approval-gated workflows)."""
         result = await self._request("POST", f"/v1/runs/{run_id}/approval")
         return result or {}
 
-    async def async_stop_run(self, run_id: str) -> Dict[str, Any]:
+    async def async_stop_run(self, run_id: str) -> dict[str, Any]:
         """Stop an in-progress run."""
         result = await self._request("POST", f"/v1/runs/{run_id}/stop")
         return result or {}
