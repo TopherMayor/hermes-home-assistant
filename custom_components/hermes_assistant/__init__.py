@@ -6,12 +6,10 @@ Provides:
 - Services and events for deep Hermes integration
 """
 
-import asyncio
 import datetime
 import logging
 import os
 from datetime import timedelta
-from typing import Optional
 
 import homeassistant.helpers.config_validation as cv
 from homeassistant.config_entries import ConfigEntry
@@ -19,10 +17,12 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .api import HermesApiClient, HermesConnectionError, HermesAuthError, HermesApiError
+from .api import HermesApiClient, HermesApiError, HermesAuthError, HermesConnectionError
 from .const import DOMAIN, PLATFORMS
 
 _LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -50,13 +50,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.info("Connected to Hermes gateway at %s: %s", gateway_url, health)
     except HermesAuthError as e:
         _LOGGER.error("Authentication failed with Hermes gateway: %s", e)
-        raise ConfigEntryNotReady(f"Authentication failed: {e}")
+        raise ConfigEntryNotReady(f"Authentication failed: {e}") from e
     except HermesConnectionError as e:
         _LOGGER.warning("Cannot connect to Hermes gateway at %s: %s", gateway_url, e)
         # Don't fail setup — coordinator will retry with backoff
     except Exception as e:
         _LOGGER.error("Unexpected error connecting to Hermes gateway: %s", e)
-        raise ConfigEntryNotReady(f"Connection error: {e}")
+        raise ConfigEntryNotReady(f"Connection error: {e}") from e
 
     # Create update coordinator for sensor entity
     async def async_update():
@@ -107,7 +107,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 last_update = datetime.datetime.fromisoformat(
                     detailed["updated_at"].replace("Z", "+00:00")
                 )
-                now = datetime.datetime.now(datetime.timezone.utc)
+                now = datetime.datetime.now(datetime.UTC)
                 # We approximate gateway start as 24h before first-seen updated_at.
                 # A better implementation would have the gateway report a start time.
                 if not hasattr(client, "_first_seen"):
@@ -302,7 +302,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if unload_ok:
         entry_data = hass.data[DOMAIN].pop(entry.entry_id, {})
-        client: Optional[HermesApiClient] = entry_data.get("client")
+        client: HermesApiClient | None = entry_data.get("client")
         if client:
             await client.async_close()
 

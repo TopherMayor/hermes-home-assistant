@@ -6,12 +6,10 @@ import re
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_NAME, CONF_URL
-from homeassistant.helpers import config_validation as cv
-
-from .const import DOMAIN, DEFAULT_NAME, DEFAULT_URL, DEFAULT_PORT
 
 # Re-use the HermesApiClient for connection testing
-from .api import HermesApiClient, HermesConnectionError, HermesAuthError
+from .api import HermesApiClient, HermesAuthError, HermesConnectionError
+from .const import DEFAULT_NAME, DEFAULT_PORT, DEFAULT_URL, DOMAIN
 
 
 def _validate_url(url: str) -> tuple[str, int]:
@@ -39,7 +37,7 @@ def _validate_url(url: str) -> tuple[str, int]:
     return url, port
 
 
-class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call-arg]
     """Config flow for Hermes Assistant.
 
     Supports three discovery modes:
@@ -50,14 +48,14 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    async def async_step_user(self, user_input: dict = None):
+    async def async_step_user(self, user_input: dict | None = None):
         """Handle a manual configuration flow."""
         errors = {}
 
         if user_input is not None:
             # Validate URL
             try:
-                gateway_url, port = _validate_url(user_input.get(CONF_URL, ""))
+                gateway_url, _port = _validate_url(user_input.get(CONF_URL, ""))
             except vol.Invalid as e:
                 errors[CONF_URL] = str(e)
                 gateway_url = None
@@ -111,7 +109,7 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             },
         )
 
-    async def async_step_env(self, user_input: dict = None):
+    async def async_step_env(self, user_input: dict | None = None):
         """Auto-detect configuration from environment variables.
 
         This step is shown when HERMES_API_KEY is set but no config entry exists yet.
@@ -121,7 +119,7 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         name = os.getenv("HERMES_NAME", DEFAULT_NAME)
 
         try:
-            url, port = _validate_url(gateway_url)
+            url, _port = _validate_url(gateway_url)
         except vol.Invalid:
             return await self.async_step_user()
 

@@ -16,7 +16,6 @@ dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.1.0",
-    "aioresponses>=0.7.6",
     "types-python-dateutil>=2.8.0",
 ]
 
@@ -40,6 +39,10 @@ ignore = [
     "E203",  # whitespace before ':' — conflicts with black
     "B008",  # do not perform function calls in argument defaults
     "SIM102",  # nested if statements — readability over brevity
+    "SIM103",  # explicit if/return — readability over brevity
+    "SIM105",  # try/except/pass — readability over brevity
+    "SIM117",  # nested async with — readability over brevity
+    "RUF012",  # HA entity class attributes are annotated by HA base classes
 ]
 
 [tool.ruff.lint.per-file-ignores]

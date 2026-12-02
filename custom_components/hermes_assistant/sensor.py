@@ -1,7 +1,7 @@
 """Sensor entities for Hermes gateway health monitoring."""
 
 import logging
-from typing import Optional
+from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -12,27 +12,139 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 
-from .api import HermesApiClient
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 # Sensor configuration: (key, name, device_class, unit, icon, entity_category, state_class)
 SENSORS = [
-    ("model", "Hermes Model", SensorDeviceClass.ENUM, None, "mdi:robot", EntityCategory.DIAGNOSTIC, None),
-    ("context_pct", "Last Session Tokens", None, "tokens", "mdi:message-text", EntityCategory.DIAGNOSTIC, SensorStateClass.MEASUREMENT),
-    ("context_limit", "Context Limit", None, "tokens", "mdi:database", EntityCategory.DIAGNOSTIC, None),
-    ("uptime_seconds", "Gateway Uptime", SensorDeviceClass.DURATION, "s", "mdi:clock-outline", EntityCategory.DIAGNOSTIC, SensorStateClass.TOTAL_INCREASING),
-    ("active_threads", "Active Threads", None, "threads", "mdi:account-multiple", EntityCategory.DIAGNOSTIC, SensorStateClass.MEASUREMENT),
-    ("rss_mb", "Active Sessions", None, "sessions", "mdi:message-draw", EntityCategory.DIAGNOSTIC, SensorStateClass.MEASUREMENT),
-    ("error_count", "Error Count", None, "errors", "mdi:alert-circle", EntityCategory.DIAGNOSTIC, SensorStateClass.MEASUREMENT),  # count of platforms not in "connected" state
-    ("version", "Hermes Version", SensorDeviceClass.ENUM, None, "mdi:information", EntityCategory.DIAGNOSTIC, None),
-    ("provider", "LLM Provider", SensorDeviceClass.ENUM, None, "mdi:cloud", EntityCategory.DIAGNOSTIC, None),
-    ("estimated_cost_today", "Cost Today", None, "USD", "mdi:currency-usd", EntityCategory.DIAGNOSTIC, SensorStateClass.TOTAL_INCREASING),
-    ("estimated_cost_yesterday", "Cost Yesterday", None, "USD", "mdi:currency-usd-circle", EntityCategory.DIAGNOSTIC, SensorStateClass.TOTAL_INCREASING),
-    ("cost_trend_pct", "Cost Trend", SensorDeviceClass.HUMIDITY, "%", "mdi:trending-up", EntityCategory.DIAGNOSTIC, SensorStateClass.MEASUREMENT),
-    ("token_trend_pct", "Token Trend", SensorDeviceClass.HUMIDITY, "%", "mdi:chart-line", EntityCategory.DIAGNOSTIC, SensorStateClass.MEASUREMENT),
-    ("tokens_yesterday", "Tokens Yesterday", None, "tokens", "mdi:counter", EntityCategory.DIAGNOSTIC, SensorStateClass.TOTAL_INCREASING),
+    (
+        "model",
+        "Hermes Model",
+        SensorDeviceClass.ENUM,
+        None,
+        "mdi:robot",
+        EntityCategory.DIAGNOSTIC,
+        None,
+    ),
+    (
+        "context_pct",
+        "Last Session Tokens",
+        None,
+        "tokens",
+        "mdi:message-text",
+        EntityCategory.DIAGNOSTIC,
+        SensorStateClass.MEASUREMENT,
+    ),
+    (
+        "context_limit",
+        "Context Limit",
+        None,
+        "tokens",
+        "mdi:database",
+        EntityCategory.DIAGNOSTIC,
+        None,
+    ),
+    (
+        "uptime_seconds",
+        "Gateway Uptime",
+        SensorDeviceClass.DURATION,
+        "s",
+        "mdi:clock-outline",
+        EntityCategory.DIAGNOSTIC,
+        SensorStateClass.TOTAL_INCREASING,
+    ),
+    (
+        "active_threads",
+        "Active Threads",
+        None,
+        "threads",
+        "mdi:account-multiple",
+        EntityCategory.DIAGNOSTIC,
+        SensorStateClass.MEASUREMENT,
+    ),
+    (
+        "rss_mb",
+        "Active Sessions",
+        None,
+        "sessions",
+        "mdi:message-draw",
+        EntityCategory.DIAGNOSTIC,
+        SensorStateClass.MEASUREMENT,
+    ),
+    # count of platforms not in "connected" state
+    (
+        "error_count",
+        "Error Count",
+        None,
+        "errors",
+        "mdi:alert-circle",
+        EntityCategory.DIAGNOSTIC,
+        SensorStateClass.MEASUREMENT,
+    ),
+    (
+        "version",
+        "Hermes Version",
+        SensorDeviceClass.ENUM,
+        None,
+        "mdi:information",
+        EntityCategory.DIAGNOSTIC,
+        None,
+    ),
+    (
+        "provider",
+        "LLM Provider",
+        SensorDeviceClass.ENUM,
+        None,
+        "mdi:cloud",
+        EntityCategory.DIAGNOSTIC,
+        None,
+    ),
+    (
+        "estimated_cost_today",
+        "Cost Today",
+        None,
+        "USD",
+        "mdi:currency-usd",
+        EntityCategory.DIAGNOSTIC,
+        SensorStateClass.TOTAL_INCREASING,
+    ),
+    (
+        "estimated_cost_yesterday",
+        "Cost Yesterday",
+        None,
+        "USD",
+        "mdi:currency-usd-circle",
+        EntityCategory.DIAGNOSTIC,
+        SensorStateClass.TOTAL_INCREASING,
+    ),
+    (
+        "cost_trend_pct",
+        "Cost Trend",
+        SensorDeviceClass.HUMIDITY,
+        "%",
+        "mdi:trending-up",
+        EntityCategory.DIAGNOSTIC,
+        SensorStateClass.MEASUREMENT,
+    ),
+    (
+        "token_trend_pct",
+        "Token Trend",
+        SensorDeviceClass.HUMIDITY,
+        "%",
+        "mdi:chart-line",
+        EntityCategory.DIAGNOSTIC,
+        SensorStateClass.MEASUREMENT,
+    ),
+    (
+        "tokens_yesterday",
+        "Tokens Yesterday",
+        None,
+        "tokens",
+        "mdi:counter",
+        EntityCategory.DIAGNOSTIC,
+        SensorStateClass.TOTAL_INCREASING,
+    ),
 ]
 
 
@@ -73,11 +185,11 @@ class HermesSensorEntity(SensorEntity):
         entry_id: str,
         key: str,
         name: str,
-        device_class: Optional[SensorDeviceClass],
-        unit: Optional[str],
+        device_class: SensorDeviceClass | None,
+        unit: str | None,
         icon: str,
         entity_category: EntityCategory,
-        state_class: Optional[SensorStateClass] = None,
+        state_class: SensorStateClass | None = None,
     ):
         self.coordinator = coordinator
         self.entry_id = entry_id
@@ -131,7 +243,7 @@ class HermesSensorEntity(SensorEntity):
         return value
 
     @property
-    def options(self) -> Optional[list[str]]:
+    def options(self) -> list[str] | None:
         """Return options for enum device class sensors.
 
         For version and provider, the values are dynamic — the gateway
@@ -162,7 +274,7 @@ class HermesSensorEntity(SensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         """Return extra state attributes for richer diagnostics."""
-        attrs = {}
+        attrs: dict[str, Any] = {}
         data = self.coordinator.data or {}
         if self._key == "context_pct":
             # Now: tokens used by the most recent session
