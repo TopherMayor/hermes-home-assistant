@@ -8,7 +8,6 @@ Provides HA button entities for:
 """
 
 import logging
-from typing import Any, Dict
 
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.config_entries import ConfigEntry
@@ -94,30 +93,29 @@ class HermesHealthCheckButton(ButtonEntity):
         url = f"{self._gateway_url}/health/detailed"
 
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
-                    url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)
-                ) as resp:
-                    data = await resp.json()
-                    _LOGGER.info(
-                        "Manual health check result for %s: status=%s model=%s uptime=%s",
-                        self._gateway_url,
-                        data.get("status"),
-                        data.get("model"),
-                        data.get("uptime_seconds"),
-                    )
-                    # Fire an event so automations can react
-                    self._hass.bus.async_fire(
-                        f"{DOMAIN}_health_check_completed",
-                        {
-                            "gateway_url": self._gateway_url,
-                            "status": data.get("status"),
-                            "model": data.get("model"),
-                            "uptime_seconds": data.get("uptime_seconds"),
-                            "active_threads": data.get("active_threads"),
-                            "context_pct": data.get("context_pct"),
-                        },
-                    )
+            async with aiohttp.ClientSession() as session, session.get(
+                url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)
+            ) as resp:
+                data = await resp.json()
+                _LOGGER.info(
+                    "Manual health check result for %s: status=%s model=%s uptime=%s",
+                    self._gateway_url,
+                    data.get("status"),
+                    data.get("model"),
+                    data.get("uptime_seconds"),
+                )
+                # Fire an event so automations can react
+                self._hass.bus.async_fire(
+                    f"{DOMAIN}_health_check_completed",
+                    {
+                        "gateway_url": self._gateway_url,
+                        "status": data.get("status"),
+                        "model": data.get("model"),
+                        "uptime_seconds": data.get("uptime_seconds"),
+                        "active_threads": data.get("active_threads"),
+                        "context_pct": data.get("context_pct"),
+                    },
+                )
         except Exception as exc:
             _LOGGER.warning("Health check button failed: %s", exc)
             self._hass.bus.async_fire(
@@ -154,7 +152,6 @@ class HermesClearHistoryButton(ButtonEntity):
 
     async def async_press(self) -> None:
         """Clear conversation history from the integration."""
-        from .conversation import HermesConversationAgent
 
         # Access the conversation agent from hass.data if it exists
         entry_data = self._hass.data[DOMAIN].get(self._entry.entry_id, {})
@@ -218,7 +215,6 @@ class HermesRestartButton(ButtonEntity):
             )
             return
 
-        import asyncio
         import asyncssh
 
         try:

@@ -3,7 +3,7 @@
 [![CI](https://github.com/TopherMayor/hermes-home-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/TopherMayor/hermes-home-assistant/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A native Home Assistant integration that brings Hermes Agent into the **Assist / Voice PE pipeline**, with a full-featured Lovelace chat card, health sensors, event entities, buttons, and automation services.
+A native Home Assistant integration that brings Hermes Agent into the **Assist / Voice PE pipeline**, with health sensors, event entities, buttons, and automation services.
 
 ---
 
@@ -17,7 +17,6 @@ A native Home Assistant integration that brings Hermes Agent into the **Assist /
 - [Platforms](#platforms)
 - [Services](#services)
 - [Events](#events)
-- [Lovelace Card](#lovelace-chat-card)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
 - [Changelog](./CHANGELOG.md)
@@ -28,17 +27,6 @@ A native Home Assistant integration that brings Hermes Agent into the **Assist /
 
 ### 🌙 Assist Conversation Agent
 Hermes appears as a native `conversation` agent in Home Assistant's Assist / Voice PE pipeline. Select **Hermes** as your voice assistant in **Settings → Voice Assistants** and chat from the HA UI or any voice-enabled surface.
-
-### 💬 Lovelace Chat Card
-A full-featured streaming chat card for Lovelace dashboards:
-- **Markdown rendering** — headers, bold, italic, lists, blockquotes, links
-- **Code blocks** — fenced code blocks with language labels and per-block copy buttons
-- **Message copy** — per-message copy-to-clipboard on hover
-- **Streaming responses** — SSE with typing indicator
-- **Timestamps** — optional per-message time display
-- **Token counter** — optional live character count during streaming
-- **Dark theme** — matches the HA aesthetic; fully configurable colors and names
-- **localStorage history** — conversation persists across page reloads
 
 ### 📡 Event Entities
 Real-time Hermes run lifecycle events exposed as Home Assistant event entities:
@@ -95,7 +83,7 @@ Three services for scripts and automations:
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│           Home Assistant (panda / .30.196)           │
+│                   Home Assistant                    │
 │                                                      │
 │  ┌────────────────────────────────────────────────┐  │
 │  │  hermes_assistant integration                  │  │
@@ -116,17 +104,12 @@ Three services for scripts and automations:
 │  │  │  event.py      — gateway/run event entities│ │  │
 │  │  │  __init__.py   — 3 HA services           │ │  │
 │  │  └───────────────────────────────────────────┘ │  │
-│  │          │                                     │  │
-│  │  ┌───────┴──────────┐                         │  │
-│  │  │ www/              │                         │  │
-│  │  │ hermes-chat-card.js  ← Lovelace chat UI     │  │
-│  │  └──────────────────┘                         │  │
 │  └────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────┘
                 │ HTTP :8642 / Bearer token
                 ▼
 ┌─────────────────────────────────────────────────────┐
-│         Hermes Agent Gateway (WSL / hyte-hermes)     │
+│                   Hermes gateway                    │
 │                                                      │
 │  ┌──────────────────────────────────────────────────┐│
 │  │  api_server.py  — Express API platform           ││
@@ -277,55 +260,6 @@ action:
 
 ---
 
-## Lovelace Chat Card
-
-### Installation
-
-**Method 1 — File copy (recommended):**
-```bash
-cp custom_components/hermes_assistant/www/hermes-chat-card.js \
-   $HA_CONFIG/www/hermes-chat-card.js
-```
-
-**Method 2 — Resource URL:**
-1. Go to **Settings → Dashboards → Resources**
-2. Add new → URL: `https://github.com/TopherMayor/hermes-home-assistant/raw/main/custom_components/hermes_assistant/www/hermes-chat-card.js`
-3. Set type to **JavaScript Module**
-
-### Card Configuration
-
-Add in Lovelace via **Add Card → Manual Card**:
-
-```yaml
-type: custom:hermes-chat-card
-gateway_url: http://<hermes-host>:8642
-api_key: your-hermes-api-key
-title: Hermes
-enable_markdown: true
-enable_timestamps: false
-show_token_count: false
-```
-
-### All Configuration Options
-
-| Option | Type | Default | Description |
-|--------|------|---------|-------------|
-| `gateway_url` | string | `http://localhost:8642` | Hermes gateway base URL |
-| `api_key` | string | `""` | Bearer token |
-| `title` | string | `"Hermes"` | Card header title |
-| `user_name` | string | `"You"` | Label for user messages |
-| `user_color` | string | `#818cf8` | User bubble accent color |
-| `assistant_name` | string | `"Hermes"` | Label for assistant messages |
-| `assistant_color` | string | `#34d399` | Assistant bubble accent color |
-| `placeholder` | string | `"Ask Hermes anything…"` | Input placeholder |
-| `max_history` | number | `50` | Max messages to persist (max 200) |
-| `enable_markdown` | boolean | `true` | Render markdown in responses |
-| `enable_timestamps` | boolean | `false` | Show per-message timestamps |
-| `show_token_count` | boolean | `false` | Live character count during streaming |
-| `disable_paste` | boolean | `false` | Disable image paste into input |
-
----
-
 ## Troubleshooting
 
 ### "Cannot connect to Hermes"
@@ -338,7 +272,7 @@ curl http://localhost:8642/health
 ```
 If this fails, the API server platform is not running on Hermes. Enable it with `hermes gateway setup`.
 
-### "Invalid API key" in the chat card
+### "Invalid API key"
 ```bash
 curl -H "Authorization: Bearer YOUR_KEY" http://localhost:8642/health/detailed
 ```

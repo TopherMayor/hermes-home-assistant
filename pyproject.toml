@@ -1,6 +1,6 @@
 [project]
 name = "hermes-home-assistant"
-version = "0.1.0"
+version = "0.2.0"
 description = "Home Assistant integration for Hermes Agent"
 requires-python = ">=3.11"
 dependencies = [
@@ -16,8 +16,6 @@ dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
     "pytest-cov>=4.1.0",
-    "aioresponses>=0.7.6",
-    "types-aiohttp>=3.11.0",
     "types-python-dateutil>=2.8.0",
 ]
 
@@ -39,9 +37,12 @@ select = [
 ]
 ignore = [
     "E203",  # whitespace before ':' — conflicts with black
-    "W503",  # line break before binary operator — conflicts with black
     "B008",  # do not perform function calls in argument defaults
     "SIM102",  # nested if statements — readability over brevity
+    "SIM103",  # explicit if/return — readability over brevity
+    "SIM105",  # try/except/pass — readability over brevity
+    "SIM117",  # nested async with — readability over brevity
+    "RUF012",  # HA entity class attributes are annotated by HA base classes
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -50,9 +51,9 @@ ignore = [
 
 [tool.mypy]
 python_version = "3.11"
-ignore-missing-imports = true
-disable-error-code = ["attr-defined", "valid-type"]
-show-error-codes = true
+ignore_missing_imports = true
+disable_error_code = ["attr-defined", "valid-type"]
+show_error_codes = true
 pretty = true
 
 [tool.pytest.ini_options]
@@ -62,3 +63,10 @@ addopts = "-v --cov=custom_components/hermes_assistant --cov-report=term-missing
 filterwarnings = [
     "ignore::DeprecationWarning",
 ]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = []

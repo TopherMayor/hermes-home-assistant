@@ -14,14 +14,13 @@ re-emits those events into the Home Assistant event bus.
 
 import asyncio
 import logging
-from typing import Any, Dict, Optional
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 
-from .const import DOMAIN, EVENT_RUN_COMPLETED, EVENT_RESPONSE_READY, EVENT_STREAMING_DELTA
+from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,7 +60,7 @@ class HermesRunEventEntity(Entity):
         self._gateway_url = gateway_url.rstrip("/")
         self._api_key = api_key
         self._run_id = run_id
-        self._task: Optional[asyncio.Task] = None
+        self._task: asyncio.Task | None = None
         self._attr_unique_id = f"{DOMAIN}_run_{run_id}"
         self._attr_name = f"Hermes Run {run_id[:8]}"
         self._attr_device_info = DeviceInfo(
@@ -97,7 +96,9 @@ class HermesRunEventEntity(Entity):
 
         try:
             async with aiohttp.ClientSession() as session:
-                async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=300)) as resp:
+                async with session.get(
+                    url, headers=headers, timeout=aiohttp.ClientTimeout(total=300)
+                ) as resp:
                     if resp.status != 200:
                         _LOGGER.warning(
                             "Hermes run events stream returned status %s for run %s",
@@ -106,8 +107,8 @@ class HermesRunEventEntity(Entity):
                         )
                         return
 
-                    async for line in resp.content:
-                        line = line.decode("utf-8").strip()
+                    async for raw_line in resp.content:
+                        line = raw_line.decode("utf-8").strip()
                         if not line.startswith("data:"):
                             continue
 
@@ -182,7 +183,7 @@ class HermesGatewayEventEntity(Entity):
         self._entry = entry
         self._gateway_url = gateway_url.rstrip("/")
         self._api_key = api_key
-        self._task: Optional[asyncio.Task] = None
+        self._task: asyncio.Task | None = None
         self._attr_unique_id = f"{DOMAIN}_gateway_events"
         self._attr_name = "Hermes Gateway Events"
         self._attr_device_info = DeviceInfo(
@@ -212,39 +213,38 @@ class HermesGatewayEventEntity(Entity):
         headers = {"Authorization": f"Bearer {self._api_key}"}
         url = f"{self._gateway_url}/health/detailed"
 
-        was_healthy: Optional[bool] = None
+        was_healthy: bool | None = None
 
         while True:
             try:
-                async with aiohttp.ClientSession() as session:
-                    async with session.get(
-                        url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)
-                    ) as resp:
-                        if resp.status == 200:
-                            data = await resp.json()
-                            is_healthy = data.get("status") == "ok"
+                async with aiohttp.ClientSession() as session, session.get(
+                    url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)
+                ) as resp:
+                    if resp.status == 200:
+                        data = await resp.json()
+                        is_healthy = data.get("status") == "ok"
 
-                            # Fire event on status transition
-                            if was_healthy is not None and is_healthy != was_healthy:
-                                event_type = "gateway.healthy" if is_healthy else "gateway.unhealthy"
-                                self._hass.bus.async_fire(
-                                    f"{DOMAIN}_{event_type}",
-                                    {
-                                        "gateway_url": self._gateway_url,
-                                        "status": data.get("status"),
-                                        "model": data.get("model"),
-                                        "uptime_seconds": data.get("uptime_seconds"),
-                                    },
-                                )
+                        # Fire event on status transition
+                        if was_healthy is not None and is_healthy != was_healthy:
+                            event_type = "gateway.healthy" if is_healthy else "gateway.unhealthy"
+                            self._hass.bus.async_fire(
+                                f"{DOMAIN}_{event_type}",
+                                {
+                                    "gateway_url": self._gateway_url,
+                                    "status": data.get("status"),
+                                    "model": data.get("model"),
+                                    "uptime_seconds": data.get("uptime_seconds"),
+                                },
+                            )
 
-                            was_healthy = is_healthy
-                        else:
-                            if was_healthy is not None and was_healthy:
-                                self._hass.bus.async_fire(
-                                    f"{DOMAIN}_gateway_unhealthy",
-                                    {"gateway_url": self._gateway_url, "http_status": resp.status},
-                                )
-                            was_healthy = False
+                        was_healthy = is_healthy
+                    else:
+                        if was_healthy is not None and was_healthy:
+                            self._hass.bus.async_fire(
+                                f"{DOMAIN}_gateway_unhealthy",
+                                {"gateway_url": self._gateway_url, "http_status": resp.status},
+                            )
+                        was_healthy = False
 
             except asyncio.CancelledError:
                 break

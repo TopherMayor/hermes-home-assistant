@@ -5,10 +5,7 @@ native Assist agent — users can select "Hermes" in HA's voice assistant
 settings and talk to it directly from the HA UI or voice pipelines.
 """
 
-import asyncio
-import json
 import logging
-from typing import Optional
 
 from homeassistant.components.conversation import (
     AbstractConversationAgent,
@@ -18,7 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import intent
 
-from .api import HermesApiClient, HermesApiError, HermesConnectionError, HermesAuthError
+from .api import HermesApiClient, HermesApiError, HermesAuthError, HermesConnectionError
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,7 +54,7 @@ class HermesConversationAgent(AbstractConversationAgent):
         return entry_data.get("name", "Hermes")
 
     @property
-    def supported_languages(self) -> Optional[list[str]]:
+    def supported_languages(self) -> list[str] | None:
         """Return all supported languages — Hermes is language-agnostic."""
         return None  # None = all languages
 
@@ -71,8 +68,7 @@ class HermesConversationAgent(AbstractConversationAgent):
         when a user speaks to the Hermes agent via the HA UI or voice commands.
         """
         entry_data = self.hass.data.get(DOMAIN, {}).get(self.entry_id, {})
-        client: Optional[HermesApiClient] = entry_data.get("client")
-        gateway_url = entry_data.get("gateway_url", "")
+        client: HermesApiClient | None = entry_data.get("client")
 
         if not client:
             _LOGGER.error("No Hermes API client found for entry_id=%s", self.entry_id)
@@ -96,12 +92,6 @@ class HermesConversationAgent(AbstractConversationAgent):
         conv_id = f"hermes_ha_{conv_id}"
 
         try:
-            # Get conversation history for context
-            history = self._conversation_contexts.get(conv_id, [])
-
-            # Build messages including history for context
-            messages = self._build_messages(history, text)
-
             # Call Hermes via OpenAI-compatible API
             response_text = await client.async_converse(
                 message=text,
@@ -220,7 +210,7 @@ class HermesConversationAgent(AbstractConversationAgent):
         self,
         agent_id: str,
         message: str,
-        conversation_id: Optional[str] = None,
+        conversation_id: str | None = None,
     ) -> intent.ConversationResult:
         """Create an error conversation result."""
         return intent.ConversationResult(

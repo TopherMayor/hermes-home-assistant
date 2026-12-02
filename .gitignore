@@ -43,3 +43,13 @@ id_ed25519*
 # Local overrides
 config.yaml
 secrets.yaml
+
+# Install and tool caches
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/

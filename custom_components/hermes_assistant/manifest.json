@@ -1,21 +1,15 @@
 {
-  "version": "0.2.0",
   "domain": "hermes_assistant",
   "name": "Hermes Assistant",
-  "documentation": "https://github.com/TopherMayor/hermes-home-assistant",
   "codeowners": [
     "@TopherMayor"
   ],
-  "issue_tracker": "https://github.com/TopherMayor/hermes-home-assistant/issues",
-  "dependencies": [],
   "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/TopherMayor/hermes-home-assistant",
   "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/TopherMayor/hermes-home-assistant/issues",
   "requirements": [],
-  "supported_platforms": [
-    "conversation",
-    "sensor",
-    "binary_sensor",
-    "button",
-    "event"
-  ]
+  "version": "0.2.0"
 }

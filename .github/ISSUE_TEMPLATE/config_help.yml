@@ -49,7 +49,7 @@ body:
         The integration shows as "configured" but:
         - Sensors show "unavailable"
         - The conversation agent doesn't appear in Voice Assistants
-        - The chat card shows "Connection refused"
+        - The integration fails to connect
         ...
     validations:
       required: true
