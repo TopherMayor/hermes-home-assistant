@@ -10,6 +10,9 @@ from .const import API_KEY_ENV, LEGACY_API_KEY_ENV
 
 _LOGGER = logging.getLogger(__name__)
 
+# Seconds to wait for status requests, which Hermes answers at once
+POLL_TIMEOUT = 15
+
 
 def api_key_from_env() -> str:
     """Return the gateway API key from the environment, or an empty string.
@@ -20,14 +23,30 @@ def api_key_from_env() -> str:
     return os.getenv(API_KEY_ENV) or os.getenv(LEGACY_API_KEY_ENV, "")
 
 
+def _model_field(agent_id: str) -> dict[str, str]:
+    """Return the model field of a request.
+
+    Hermes can take an unknown name for a model of the provider, so leave the
+    field out unless a name was chosen.
+    """
+    return {} if agent_id in ("", "default") else {"model": agent_id}
+
+
 class HermesApiError(Exception):
     """General API error."""
-    pass
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class HermesConnectionError(Exception):
     """Cannot connect to Hermes gateway."""
     pass
+
+
+class HermesTimeoutError(HermesConnectionError):
+    """Hermes did not answer in time."""
 
 
 class HermesAuthError(Exception):
@@ -42,7 +61,6 @@ class HermesApiClient:
     - POST /v1/chat/completions  — streaming or non-streaming chat
     - POST /v1/runs              — start a background agent run
     - GET  /v1/runs/{run_id}     — get run status
-    - GET  /v1/runs/{run_id}/events  — SSE stream of run events
     - GET  /v1/models            — model list, used to test the API key
     - GET  /health               — simple health check
     - GET  /health/detailed      — rich status including model, context
@@ -97,7 +115,8 @@ class HermesApiClient:
             timeout = self._timeout
 
         connector = aiohttp.TCPConnector(ssl=self._get_ssl() or True)
-        timeout_obj = aiohttp.ClientTimeout(total=timeout, sock_read=120)
+        # Hermes sends nothing until a slow model is done, so limit only the connect time
+        timeout_obj = aiohttp.ClientTimeout(total=timeout, sock_connect=10)
 
         try:
             async with aiohttp.ClientSession(connector=connector, timeout=timeout_obj) as session:
@@ -116,7 +135,8 @@ class HermesApiClient:
                     if response.status >= 400:
                         body = await response.text()
                         raise HermesApiError(
-                            f"API error {response.status} for {path}: {body[:500]}"
+                            f"API error {response.status} for {path}: {body[:500]}",
+                            response.status,
                         )
 
                     if stream:
@@ -127,8 +147,10 @@ class HermesApiClient:
                         return json.loads(text)
                     return None
 
+        except aiohttp.ConnectionTimeoutError as e:
+            raise HermesConnectionError(f"Connection error for {path}: {e}") from e
         except TimeoutError as e:
-            raise HermesConnectionError(f"Request to {path} timed out after {timeout}s") from e
+            raise HermesTimeoutError(f"Request to {path} timed out after {timeout}s") from e
         except aiohttp.ClientError as e:
             raise HermesConnectionError(f"Connection error for {path}: {e}") from e
 
@@ -144,12 +166,12 @@ class HermesApiClient:
 
     async def async_get_health(self) -> dict[str, Any]:
         """Get simple health status."""
-        result = await self._request("GET", "/health")
+        result = await self._request("GET", "/health", timeout=POLL_TIMEOUT)
         return result or {}
 
     async def async_get_detailed_health(self) -> dict[str, Any]:
         """Get detailed health status (includes model, context info)."""
-        result = await self._request("GET", "/health/detailed")
+        result = await self._request("GET", "/health/detailed", timeout=POLL_TIMEOUT)
         return result or {}
 
     async def async_check_api_key(self) -> None:
@@ -172,13 +194,13 @@ class HermesApiClient:
         Returns an empty dict on connection/auth errors.
         """
         try:
-            result = await self._request("GET", "/v1/capabilities")
+            result = await self._request("GET", "/v1/capabilities", timeout=POLL_TIMEOUT)
             return result or {}
         except (HermesConnectionError, HermesAuthError, HermesApiError):
             return {}
 
     async def async_get_sessions(self) -> list[dict[str, Any]]:
-        """Get list of all session records.
+        """Get the 200 most recently used sessions, the most Hermes returns at once.
 
         Returns an empty list on connection/auth errors.
         Each session includes: id, source, model, started_at, ended_at,
@@ -187,7 +209,9 @@ class HermesApiClient:
         reasoning_tokens, estimated_cost_usd, api_call_count, etc.
         """
         try:
-            result = await self._request("GET", "/api/sessions")
+            result = await self._request(
+                "GET", "/api/sessions?limit=200", timeout=POLL_TIMEOUT
+            )
             if isinstance(result, dict):
                 return result.get("data", []) or []
             return result or []
@@ -197,7 +221,7 @@ class HermesApiClient:
     async def async_get_toolsets(self) -> list[dict[str, Any]]:
         """Get list of configured toolsets with enabled/configured state."""
         try:
-            result = await self._request("GET", "/v1/toolsets")
+            result = await self._request("GET", "/v1/toolsets", timeout=POLL_TIMEOUT)
             if isinstance(result, dict):
                 return result.get("data", []) or []
             return result or []
@@ -207,7 +231,7 @@ class HermesApiClient:
     async def async_get_skills(self) -> list[dict[str, Any]]:
         """Get list of loaded skills."""
         try:
-            result = await self._request("GET", "/v1/skills")
+            result = await self._request("GET", "/v1/skills", timeout=POLL_TIMEOUT)
             if isinstance(result, dict):
                 return result.get("data", []) or []
             return result or []
@@ -243,7 +267,7 @@ class HermesApiClient:
 
         Args:
             message: The user's message
-            agent_id: Which Hermes agent/role to use (default: "default")
+            agent_id: Hermes model route to use (default: the model set in Hermes)
             conversation_id: Optional conversation ID for session continuity
             stream: Whether to stream the response
             system_prompt: Optional system prompt override
@@ -257,7 +281,7 @@ class HermesApiClient:
         messages.append({"role": "user", "content": message})
 
         payload = {
-            "model": agent_id,
+            **_model_field(agent_id),
             "messages": messages,
             "stream": stream,
         }
@@ -277,8 +301,12 @@ class HermesApiClient:
 
         # Non-streaming: extract content from OpenAI response format
         if response and "choices" in response:
-            delta = response["choices"][0].get("message", {})
-            return delta.get("content", "")
+            choice = response["choices"][0]
+            text = choice.get("message", {}).get("content", "")
+            # A failed turn is still a 200, with the error as the text
+            if choice.get("finish_reason") == "error":
+                raise HermesApiError(text or "Unknown error")
+            return text
         elif response and "error" in response:
             raise HermesApiError(response["error"].get("message", "Unknown error"))
         return ""
@@ -287,67 +315,31 @@ class HermesApiClient:
         self,
         message: str,
         session_id: str | None = None,
-        stream: bool = False,
-    ) -> Any:
-        """Send a message via the OpenAI Responses API.
-
-        This uses the /v1/responses endpoint which is stateful via
-        previous_response_id and supports X-Hermes-Session-Key for
-        long-term memory scoping.
+    ) -> str:
+        """Send a message via the OpenAI Responses API and return the reply.
 
         Args:
             message: The message to send
-            session_id: Optional session ID for context continuity
-            stream: Whether to stream the response
-
-        Returns:
-            The response text
+            session_id: Name of the conversation to continue. Hermes keeps its
+                history and creates it on first use.
         """
-        payload = {
-            "model": "hermes-agent",
-            "input": message,
-            "stream": stream,
-        }
-
-        headers = {}
+        payload = {"input": message}
         if session_id:
-            headers["X-Hermes-Session-Id"] = session_id
+            payload["conversation"] = session_id
 
-        # Build request with extra_headers support
-        url = f"{self._gateway_url}/v1/responses"
-        import aiohttp
-        headers["Authorization"] = f"Bearer {self._api_key}"
-        headers["Content-Type"] = "application/json"
+        response = await self._request("POST", "/v1/responses", json_data=payload) or {}
+        # A failed turn is still a 200
+        if response.get("status") == "failed":
+            raise HermesApiError((response.get("error") or {}).get("message") or "Unknown error")
 
-        connector = aiohttp.TCPConnector(ssl=self._get_ssl() or True)
-        timeout_obj = aiohttp.ClientTimeout(total=self._timeout, sock_read=120)
-
-        try:
-            async with aiohttp.ClientSession(connector=connector, timeout=timeout_obj) as session:
-                async with session.request(
-                    "POST", url, json=payload, headers=headers
-                ) as response:
-                    if response.status == 401:
-                        raise HermesAuthError("Invalid API key")
-                    if response.status >= 400:
-                        body = await response.text()
-                        raise HermesApiError(f"API error: {body[:500]}")
-
-                    if stream:
-                        return response
-
-                    text = await response.text()
-                    if text:
-                        data = json.loads(text)
-                        output = data.get("output", [])
-                        if isinstance(output, list) and output:
-                            return output[0].get("content", [{}])[0].get("text", "")
-                        return str(data)
-                    return ""
-        except TimeoutError as e:
-            raise HermesConnectionError(f"Send message timed out after {self._timeout}s") from e
-        except aiohttp.ClientError as e:
-            raise HermesConnectionError(f"Connection error: {e}") from e
+        # The output also lists tool calls, so take only the messages
+        return "".join(
+            part.get("text", "")
+            for item in response.get("output", [])
+            if item.get("type") == "message"
+            for part in item.get("content", [])
+            if part.get("type") == "output_text"
+        )
 
     # -------------------------------------------------------------------------
     # Background Runs
@@ -361,57 +353,30 @@ class HermesApiClient:
     ) -> dict[str, Any]:
         """Trigger a background Hermes agent run.
 
-        Returns immediately with run_id. Use async_get_run_status()
-        to poll for completion or async_get_run_events() for SSE stream.
+        Returns immediately. Use async_get_run_status() to poll for completion.
 
         Args:
             goal: The task/goal for the agent
-            agent_id: Which agent to use (maps to Hermes profile/skill config)
+            agent_id: Hermes model route to use (default: the model set in Hermes)
             session_key: Optional session key for memory scoping
 
         Returns:
-            {"run_id": "...", "status": "queued|pending"}
+            {"run_id": "...", "status": "started"}
         """
-        payload = {
-            "goal": goal,
-            "agent_id": agent_id,
-        }
-        headers = {}
-        if session_key:
-            headers["X-Hermes-Session-Key"] = session_key
-
-        url = f"{self._gateway_url}/v1/runs"
-        import aiohttp
-        hdrs = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
-        hdrs.update(headers)
-
-        connector = aiohttp.TCPConnector(ssl=self._get_ssl() or True)
-        timeout_obj = aiohttp.ClientTimeout(total=30)
-
-        try:
-            async with aiohttp.ClientSession(connector=connector, timeout=timeout_obj) as session:
-                async with session.request("POST", url, json=payload, headers=hdrs) as response:
-                    if response.status == 401:
-                        raise HermesAuthError("Invalid API key")
-                    if response.status == 429:
-                        raise HermesApiError("Rate limited — try again later")
-                    if response.status >= 400:
-                        body = await response.text()
-                        raise HermesApiError(f"Run trigger failed: {body[:500]}")
-
-                    data = await response.json()
-                    return {
-                        "run_id": data.get("run_id", ""),
-                        "status": data.get("status", "unknown"),
-                    }
-        except TimeoutError as e:
-            raise HermesConnectionError("Run trigger timed out") from e
-        except aiohttp.ClientError as e:
-            raise HermesConnectionError(f"Connection error: {e}") from e
+        result = await self._request(
+            "POST",
+            "/v1/runs",
+            json_data={**_model_field(agent_id), "input": goal},
+            timeout=30,
+            extra_headers={"X-Hermes-Session-Key": session_key} if session_key else None,
+        )
+        if not result or not result.get("run_id"):
+            raise HermesApiError("Hermes did not return a run ID")
+        return {"run_id": result["run_id"], "status": result.get("status", "unknown")}
 
     async def async_get_run_status(self, run_id: str) -> dict[str, Any]:
         """Get the status of a background run."""
-        result = await self._request("GET", f"/v1/runs/{run_id}")
+        result = await self._request("GET", f"/v1/runs/{run_id}", timeout=POLL_TIMEOUT)
         return result or {}
 
     async def async_approve_run(self, run_id: str) -> dict[str, Any]:

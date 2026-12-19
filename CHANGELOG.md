@@ -20,8 +20,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The setup dialog keeps what you typed when it shows an error.
 - The Git install steps put the files in a folder where Home Assistant could
   not find them.
+- Answers that take longer than two minutes no longer fail.
+- All three actions can return a response. `hermes_trigger_run` now starts a
+  run, and its events report how the run ended.
+- Hermes Online, Hermes Connection Quality and the gateway event entity never
+  showed a value. They now follow the gateway.
+- The Clear Conversation History button now makes Hermes start fresh.
+- The sensors asked the gateway for the same data once per sensor. They now
+  share one update.
+- Token and cost totals use Home Assistant's time zone instead of UTC, and
+  token totals no longer count reasoning tokens twice.
+- A failed Hermes turn is reported as an error instead of as the answer.
+- Restart Gateway passed the SSH key in a way that never worked.
+- The README listed sensors, fields and events that did not exist.
+
+### Changed
+- Actions now fail with a message when Hermes returns an error, and reject
+  unknown fields. Scripts that should go on need `continue_on_error: true`.
+- Sensors are unavailable while the gateway cannot be reached.
+- "Context Limit" showed the tokens used today, so it is now "Tokens Today".
+
+### Removed
+- The Gateway Uptime and LLM Provider sensors. Hermes does not report these
+  values, so both were wrong. After the update you can delete the two entities.
 
 ### Added
+- `system_prompt` for `hermes_conversation`.
+- `hermes_assistant_run_cancelled` event.
+- Tests that run against a live Hermes gateway, and a roadmap.
 - Readable labels, help text and error messages in the setup dialog.
 - A quick start in the README, including local models.
 - A configuration reference in the README: every variable and field, which

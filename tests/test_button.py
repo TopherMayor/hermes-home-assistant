@@ -12,7 +12,9 @@ from custom_components.hermes_assistant.const import DOMAIN
 
 
 async def test_restart_button_only_added_with_ssh_host(mock_hass, mock_config_entry) -> None:
-    mock_hass.data[DOMAIN] = {mock_config_entry.entry_id: {"coordinator": MagicMock()}}
+    mock_hass.data[DOMAIN] = {
+        mock_config_entry.entry_id: {"coordinator": MagicMock(), "client": MagicMock()}
+    }
     added: list = []
     await async_setup_entry(mock_hass, mock_config_entry, added.extend)
     assert not any(isinstance(b, HermesRestartButton) for b in added)

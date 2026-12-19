@@ -60,6 +60,7 @@ _HA_MODULES = [
     "homeassistant.components.binary_sensor",
     "homeassistant.components.button",
     "homeassistant.components.conversation",
+    "homeassistant.components.event",
     "homeassistant.components.sensor",
     "homeassistant.config_entries",
     "homeassistant.const",

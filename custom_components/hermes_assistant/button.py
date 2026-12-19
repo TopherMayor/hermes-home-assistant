@@ -4,7 +4,7 @@ Provides HA button entities for:
   - Restart gateway (POST /v1/runs/{run_id}/stop + restart signal)
   - Refresh sensors (force immediate coordinator refresh)
   - Trigger health check (hit /health/detailed on demand)
-  - Clear conversation history (invalidate conversation tracking)
+  - Clear conversation history (continue in new Hermes sessions)
 """
 
 import logging
@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 
+from .api import HermesApiClient
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,12 +68,12 @@ class HermesHealthCheckButton(ButtonEntity):
         hass: HomeAssistant,
         entry: ConfigEntry,
         gateway_url: str,
-        api_key: str,
+        client: HermesApiClient,
     ) -> None:
         self._hass = hass
         self._entry = entry
         self._gateway_url = gateway_url
-        self._api_key = api_key
+        self._client = client
         self._attr_unique_id = f"{DOMAIN}_health_check"
         self._attr_name = "Health Check"
 
@@ -86,46 +87,30 @@ class HermesHealthCheckButton(ButtonEntity):
         )
 
     async def async_press(self) -> None:
-        """Hit /health/detailed and log the result."""
-        import aiohttp
-
-        headers = {"Authorization": f"Bearer {self._api_key}"}
-        url = f"{self._gateway_url}/health/detailed"
-
+        """Get the detailed health and fire an event so automations can react."""
         try:
-            async with aiohttp.ClientSession() as session, session.get(
-                url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)
-            ) as resp:
-                data = await resp.json()
-                _LOGGER.info(
-                    "Manual health check result for %s: status=%s model=%s uptime=%s",
-                    self._gateway_url,
-                    data.get("status"),
-                    data.get("model"),
-                    data.get("uptime_seconds"),
-                )
-                # Fire an event so automations can react
-                self._hass.bus.async_fire(
-                    f"{DOMAIN}_health_check_completed",
-                    {
-                        "gateway_url": self._gateway_url,
-                        "status": data.get("status"),
-                        "model": data.get("model"),
-                        "uptime_seconds": data.get("uptime_seconds"),
-                        "active_threads": data.get("active_threads"),
-                        "context_pct": data.get("context_pct"),
-                    },
-                )
+            data = await self._client.async_get_detailed_health()
         except Exception as exc:
             _LOGGER.warning("Health check button failed: %s", exc)
             self._hass.bus.async_fire(
                 f"{DOMAIN}_health_check_failed",
                 {"gateway_url": self._gateway_url, "error": str(exc)},
             )
+            return
+        self._hass.bus.async_fire(
+            f"{DOMAIN}_health_check_completed",
+            {
+                "gateway_url": self._gateway_url,
+                "status": data.get("status"),
+                "version": data.get("version"),
+                "gateway_state": data.get("gateway_state"),
+                "active_agents": data.get("active_agents"),
+            },
+        )
 
 
 class HermesClearHistoryButton(ButtonEntity):
-    """Button to clear conversation history tracked by the integration."""
+    """Button to make Hermes forget the current conversations."""
 
     _attr_has_entity_name = True
     _attr_device_class = ButtonDeviceClass.UPDATE
@@ -151,21 +136,12 @@ class HermesClearHistoryButton(ButtonEntity):
         )
 
     async def async_press(self) -> None:
-        """Clear conversation history from the integration."""
-
-        # Access the conversation agent from hass.data if it exists
-        entry_data = self._hass.data[DOMAIN].get(self._entry.entry_id, {})
-        agent = entry_data.get("conversation_agent")
-
-        if agent and hasattr(agent, "_conversation_history"):
-            agent._conversation_history.clear()
-            _LOGGER.info("Conversation history cleared via button")
-            self._hass.bus.async_fire(
-                f"{DOMAIN}_history_cleared",
-                {"entry_id": self._entry.entry_id},
-            )
-        else:
-            _LOGGER.debug("No conversation history to clear")
+        """Start the next message of every conversation without its earlier messages."""
+        self._hass.data[DOMAIN][self._entry.entry_id]["conversation_agent"].clear_history()
+        self._hass.bus.async_fire(
+            f"{DOMAIN}_history_cleared",
+            {"entry_id": self._entry.entry_id},
+        )
 
 
 class HermesRestartButton(ButtonEntity):
@@ -221,12 +197,12 @@ class HermesRestartButton(ButtonEntity):
             async with asyncssh.connect(
                 host=ssh_host,
                 username=ssh_user or "root",
-                key_filename=ssh_key_path,
+                client_keys=[ssh_key_path] if ssh_key_path else (),
             ) as conn:
                 result = await conn.run("hermes gateway restart", check=True)
                 _LOGGER.info(
                     "Gateway restart initiated via button: %s",
-                    result.stdout.strip() or "command sent",
+                    result.stdout or "command sent",
                 )
                 self._hass.bus.async_fire(
                     f"{DOMAIN}_restart_initiated",
@@ -247,11 +223,10 @@ async def async_setup_entry(
     entry_data = hass.data[DOMAIN].get(entry.entry_id, {})
     coordinator = entry_data.get("coordinator")
     gateway_url = entry.data.get("gateway_url", "http://localhost:8642")
-    api_key = entry.data.get("api_key", "")
 
     buttons = [
         HermesRefreshSensorsButton(hass, entry, coordinator, gateway_url),
-        HermesHealthCheckButton(hass, entry, gateway_url, api_key),
+        HermesHealthCheckButton(hass, entry, gateway_url, entry_data["client"]),
         HermesClearHistoryButton(hass, entry),
     ]
 

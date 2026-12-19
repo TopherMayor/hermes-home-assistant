@@ -11,6 +11,7 @@ from homeassistant.components.sensor import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 
@@ -38,21 +39,12 @@ SENSORS = [
     ),
     (
         "context_limit",
-        "Context Limit",
+        "Tokens Today",
         None,
         "tokens",
         "mdi:database",
         EntityCategory.DIAGNOSTIC,
         None,
-    ),
-    (
-        "uptime_seconds",
-        "Gateway Uptime",
-        SensorDeviceClass.DURATION,
-        "s",
-        "mdi:clock-outline",
-        EntityCategory.DIAGNOSTIC,
-        SensorStateClass.TOTAL_INCREASING,
     ),
     (
         "active_threads",
@@ -92,15 +84,6 @@ SENSORS = [
         None,
     ),
     (
-        "provider",
-        "LLM Provider",
-        SensorDeviceClass.ENUM,
-        None,
-        "mdi:cloud",
-        EntityCategory.DIAGNOSTIC,
-        None,
-    ),
-    (
         "estimated_cost_today",
         "Cost Today",
         None,
@@ -121,7 +104,7 @@ SENSORS = [
     (
         "cost_trend_pct",
         "Cost Trend",
-        SensorDeviceClass.HUMIDITY,
+        None,
         "%",
         "mdi:trending-up",
         EntityCategory.DIAGNOSTIC,
@@ -130,7 +113,7 @@ SENSORS = [
     (
         "token_trend_pct",
         "Token Trend",
-        SensorDeviceClass.HUMIDITY,
+        None,
         "%",
         "mdi:chart-line",
         EntityCategory.DIAGNOSTIC,
@@ -174,7 +157,7 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class HermesSensorEntity(SensorEntity):
+class HermesSensorEntity(CoordinatorEntity, SensorEntity):
     """A sensor entity exposing Hermes gateway health and status."""
 
     _attr_attribution = "Hermes Agent Gateway"
@@ -191,7 +174,7 @@ class HermesSensorEntity(SensorEntity):
         entity_category: EntityCategory,
         state_class: SensorStateClass | None = None,
     ):
-        self.coordinator = coordinator
+        super().__init__(coordinator)
         self.entry_id = entry_id
         self._key = key
         self._attr_name = name
@@ -217,38 +200,20 @@ class HermesSensorEntity(SensorEntity):
 
     @property
     def available(self) -> bool:
-        """Return True if the coordinator has data."""
-        return self.coordinator.data is not None
+        """Return False while the gateway cannot be reached."""
+        return super().available and "error" not in self.coordinator.data
 
     @property
     def native_value(self):
         """Return the current sensor value from coordinator data."""
-        data = self.coordinator.data or {}
-
-        # Error states
-        if "error" in data:
-            if data["error"] == "gateway_offline":
-                return "offline"
-            elif data["error"] == "auth_failed":
-                return "auth_failed"
-
-        value = data.get(self._key)
-        if value is None:
-            return None
-
-        # Convert uptime integer to duration seconds
-        if self._key == "uptime_seconds":
-            return int(value)
-
-        return value
+        return self.coordinator.data.get(self._key)
 
     @property
     def options(self) -> list[str] | None:
         """Return options for enum device class sensors.
 
-        For version and provider, the values are dynamic — the gateway
-        may report a version we don't know about in advance, or a new
-        LLM provider name. We include the current value plus a generic
+        The values are dynamic — the gateway may report a model or a version
+        we don't know about in advance. We include the current value plus a generic
         "unknown" fallback so HA's enum validation passes either way.
         """
         if self._key == "model":
@@ -258,17 +223,11 @@ class HermesSensorEntity(SensorEntity):
             current = data.get("model") if isinstance(data, dict) else None
             opts = [v for v in (current, "unknown") if v]
             return opts or ["unknown"]
-        if self._key == "online":
-            return ["online", "offline", "auth_failed"]
         if self._key == "version":
             data = self.coordinator.data or {}
             current = data.get("version") if isinstance(data, dict) else None
             opts = [v for v in (current, "unknown") if v]
             return opts or ["unknown"]
-        if self._key == "provider":
-            data = self.coordinator.data or {}
-            provider = data.get("provider") if isinstance(data, dict) else None
-            return [provider, "unknown"] if provider else ["unknown"]
         return None
 
     @property
@@ -287,10 +246,6 @@ class HermesSensorEntity(SensorEntity):
         if self._key == "active_threads":
             attrs["max_threads"] = data.get("max_threads", 10)
         if self._key == "rss_mb":
-            # Now: number of active sessions (no ended_at)
+            # Now: number of sessions used in the last 5 minutes
             attrs["metric"] = "active_sessions"
         return attrs
-
-    async def async_update(self):
-        """Trigger a coordinator refresh."""
-        await self.coordinator.async_refresh()

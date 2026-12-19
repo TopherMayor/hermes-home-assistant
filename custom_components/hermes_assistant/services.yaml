@@ -10,15 +10,21 @@ hermes_conversation:
         text:
     agent_id:
       name: Agent ID
-      description: Hermes agent id.
+      description: Name of a model route set up in Hermes. "default" uses the model chosen there.
       default: default
       selector:
         text:
     conversation_id:
       name: Conversation ID
-      description: Existing conversation to continue.
+      description: A name you choose. Calls with the same name share one conversation.
       selector:
         text:
+    system_prompt:
+      name: System prompt
+      description: Extra instructions for this message.
+      selector:
+        text:
+          multiline: true
 
 hermes_send_message:
   name: Send message
@@ -32,13 +38,13 @@ hermes_send_message:
         text:
     session_id:
       name: Session ID
-      description: Existing session to continue.
+      description: A name you choose. Calls with the same name share one conversation.
       selector:
         text:
 
 hermes_trigger_run:
   name: Trigger run
-  description: Start a background Hermes run.
+  description: Start a background Hermes run. An event reports the result.
   fields:
     goal:
       name: Goal
@@ -48,7 +54,7 @@ hermes_trigger_run:
         text:
     agent_id:
       name: Agent ID
-      description: Hermes agent id.
+      description: Name of a model route set up in Hermes. "default" uses the model chosen there.
       default: default
       selector:
         text:

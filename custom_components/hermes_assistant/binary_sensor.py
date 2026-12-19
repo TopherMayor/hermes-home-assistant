@@ -2,7 +2,7 @@
 
 import logging
 
-from homeassistant.components.binary_sensor import BinarySensorDeviceClass
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -13,7 +13,7 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 
-class HermesOnlineBinarySensor(CoordinatorEntity):
+class HermesOnlineBinarySensor(CoordinatorEntity, BinarySensorEntity):
     """Binary sensor that tracks Hermes gateway online/offline state.
 
     Reads state directly from the coordinator's data dict, which is updated
@@ -50,20 +50,13 @@ class HermesOnlineBinarySensor(CoordinatorEntity):
 
     @property
     def available(self) -> bool:
-        """Available iff the coordinator has at least one successful poll."""
-        return self.coordinator.last_update_success
+        """Always available, so an unreachable gateway shows as disconnected."""
+        return True
 
     @property
     def is_on(self) -> bool | None:
         """Return True if Hermes gateway is online."""
-        if not self.coordinator.last_update_success:
-            return False
-        data = self.coordinator.data
-        if not isinstance(data, dict):
-            return None
-        if data.get("error") in ("auth_failed", "connection_failed", "gateway_offline"):
-            return False
-        return True
+        return self.coordinator.last_update_success and "error" not in self.coordinator.data
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -77,7 +70,7 @@ class HermesOnlineBinarySensor(CoordinatorEntity):
         return attrs
 
 
-class HermesConnectionQualitySensor(CoordinatorEntity):
+class HermesConnectionQualitySensor(CoordinatorEntity, BinarySensorEntity):
     """Binary sensor tracking connection quality — Good / Degraded.
 
     Based on poll failure rate and response latency from the coordinator.
@@ -125,17 +118,13 @@ class HermesConnectionQualitySensor(CoordinatorEntity):
         return failure_rate < 0.2
 
     def _handle_coordinator_update(self) -> None:
-        """Track poll success/failure via the coordinator's event hook.
-
-        DataUpdateCoordinator tracks success in last_update_success; we
-        call that property to decide which counter to bump. This replaces
-        the previously-unused update_success() / update_failure() methods.
-        """
-        if getattr(self.coordinator, "last_update_success", True):
+        """Count the poll as a success or a failure."""
+        if self.coordinator.last_update_success and "error" not in self.coordinator.data:
             self._success_count += 1
         else:
             self._failure_count += 1
         self._trim_counts()
+        super()._handle_coordinator_update()
 
     def _trim_counts(self) -> None:
         """Keep counts bounded to last 10 polls."""

@@ -20,13 +20,16 @@ from homeassistant.const import MATCH_ALL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import intent
 
-from .api import HermesApiClient, HermesApiError, HermesAuthError, HermesConnectionError
+from .api import (
+    HermesApiClient,
+    HermesApiError,
+    HermesAuthError,
+    HermesConnectionError,
+    HermesTimeoutError,
+)
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
-
-# Max chat history entries stored in memory per agent_id
-_MAX_HISTORY = 200
 
 
 class HermesConversationAgent(AbstractConversationAgent):
@@ -45,7 +48,7 @@ class HermesConversationAgent(AbstractConversationAgent):
     def __init__(self, hass: HomeAssistant, entry_id: str):
         self.hass = hass
         self.entry_id = entry_id
-        self._conversation_contexts: dict[str, list] = {}  # conversation_id -> history
+        self._session_prefix = "hermes_ha"
         self._agent_id = "default"
 
     @property
@@ -94,7 +97,7 @@ class HermesConversationAgent(AbstractConversationAgent):
         # HA sends the returned conversation_id back on the next turn, so return
         # it unchanged and add the prefix only for the Hermes session
         conversation_id = user_input.conversation_id or uuid4().hex
-        conv_id = f"hermes_ha_{conversation_id}"
+        conv_id = f"{self._session_prefix}_{conversation_id}"
 
         try:
             # Call Hermes via OpenAI-compatible API
@@ -104,9 +107,6 @@ class HermesConversationAgent(AbstractConversationAgent):
                 conversation_id=conv_id,
                 stream=False,
             )
-
-            # Update history (keep last _MAX_HISTORY entries)
-            self._update_history(conv_id, text, response_text)
 
             # Strip any tool-call artifacts from response
             response_text = self._strip_tool_calls(response_text)
@@ -126,6 +126,13 @@ class HermesConversationAgent(AbstractConversationAgent):
             return self._make_error_result(
                 user_input.agent_id,
                 "Hermes authentication failed. Please check your API key.",
+                conversation_id=user_input.conversation_id,
+            )
+        except HermesTimeoutError as e:
+            _LOGGER.error("Hermes timeout: %s", e)
+            return self._make_error_result(
+                user_input.agent_id,
+                "Hermes took too long to answer.",
                 conversation_id=user_input.conversation_id,
             )
         except HermesConnectionError as e:
@@ -150,46 +157,9 @@ class HermesConversationAgent(AbstractConversationAgent):
                 conversation_id=user_input.conversation_id,
             )
 
-    def _build_messages(
-        self, history: list[tuple[str, str]], current_text: str
-    ) -> list[dict[str, str]]:
-        """Build message list including conversation history for context."""
-        messages = []
-
-        # System prompt for Hermes in HA context
-        messages.append({
-            "role": "system",
-            "content": (
-                "You are Hermes, an AI assistant integrated with Home Assistant. "
-                "You can control lights, switches, sensors, climate, and other smart home "
-                "devices through Home Assistant. Be concise and helpful. "
-                "When users ask about their home state, query HA entities when available."
-            ),
-        })
-
-        # Add history entries
-        for user_msg, assistant_msg in history[-50:]:  # Keep last 50 turns
-            messages.append({"role": "user", "content": user_msg})
-            messages.append({"role": "assistant", "content": assistant_msg})
-
-        # Current turn
-        messages.append({"role": "user", "content": current_text})
-
-        return messages
-
-    def _update_history(
-        self, conv_id: str, user_text: str, assistant_text: str
-    ) -> None:
-        """Append to conversation history, trimming to max size."""
-        if conv_id not in self._conversation_contexts:
-            self._conversation_contexts[conv_id] = []
-        self._conversation_contexts[conv_id].append((user_text, assistant_text))
-
-        # Trim history
-        if len(self._conversation_contexts[conv_id]) > _MAX_HISTORY:
-            self._conversation_contexts[conv_id] = self._conversation_contexts[conv_id][
-                -_MAX_HISTORY:
-            ]
+    def clear_history(self) -> None:
+        """Continue every conversation in a new Hermes session, without its earlier messages."""
+        self._session_prefix = f"hermes_ha_{uuid4().hex[:8]}"
 
     def _strip_tool_calls(self, text: str) -> str:
         """Strip tool call JSON artifacts from response text.
@@ -230,4 +200,5 @@ async def async_setup_entry(
     agent = HermesConversationAgent(hass, entry.entry_id)
     # Register with the agent manager so HA can find this agent
     get_agent_manager(hass).async_set_agent(entry.entry_id, agent)
+    hass.data[DOMAIN][entry.entry_id]["conversation_agent"] = agent
     return True
