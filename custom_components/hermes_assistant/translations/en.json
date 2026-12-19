@@ -17,7 +17,7 @@
       }
     },
     "error": {
-      "cannot_connect": "Could not reach the Hermes gateway. Check the URL, and that the API server is turned on and reachable from Home Assistant. Hermes does not start it if API_SERVER_KEY is shorter than 16 characters.",
+      "cannot_connect": "Could not reach the Hermes gateway. Check the URL (the Hermes gateway, not your model server), and that the API server is turned on and reachable from Home Assistant. Hermes does not start it if API_SERVER_KEY is shorter than 16 characters.",
       "invalid_auth": "Hermes rejected the API key. It must match API_SERVER_KEY in ~/.hermes/.env. Restart the gateway after changing it.",
       "invalid_url": "Enter the URL as http://hostname:port or https://hostname, with no path.",
       "unknown": "Unexpected error. Check the Home Assistant log for details."

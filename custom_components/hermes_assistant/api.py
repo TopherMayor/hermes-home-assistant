@@ -151,11 +151,17 @@ class HermesApiClient:
         return result or {}
 
     async def async_check_api_key(self) -> None:
-        """Raise if the gateway is unreachable or rejects the API key.
+        """Raise if this is not a reachable Hermes gateway that accepts the API key.
+
+        Model servers such as Ollama also answer /v1/models, often without a
+        key, so first check that /health identifies itself as Hermes.
 
         Uses /v1/models because every Hermes release protects it. /health is
         public, and /health/detailed was public before Hermes v2026.7.1.
         """
+        health = await self._request("GET", "/health", timeout=15)
+        if not isinstance(health, dict) or health.get("platform") != "hermes-agent":
+            raise HermesApiError("The server answered, but it is not a Hermes gateway")
         await self._request("GET", "/v1/models", timeout=15)
 
     async def async_get_capabilities(self) -> dict[str, Any]:

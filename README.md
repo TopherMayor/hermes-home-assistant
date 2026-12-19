@@ -62,7 +62,7 @@ You should get JSON back. A `401` means the key does not match.
 
 ### Using a local model
 
-Choose the model in Hermes, not here. Run `hermes model`, pick **Custom endpoint**, and enter your server's address. For Ollama that is `http://localhost:11434/v1` with no key. Hermes needs a context window of at least 64,000 tokens and Ollama often starts with much less, so start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`. See the [Hermes provider guide](https://hermes-agent.nousresearch.com/docs/integrations/providers).
+Choose the model in Hermes, not here. Run `hermes model`, pick **Custom endpoint**, and enter your server's address. For Ollama that is `http://localhost:11434/v1` with no key. Hermes needs a context window of at least 64,000 tokens and Ollama often starts with much less, so stop Ollama and start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`, or set that variable in its service. See the [Hermes provider guide](https://hermes-agent.nousresearch.com/docs/integrations/providers).
 
 ---
 

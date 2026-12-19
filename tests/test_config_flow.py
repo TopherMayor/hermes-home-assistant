@@ -50,7 +50,7 @@ async def gateway_url() -> AsyncIterator[str]:
     """A gateway like older Hermes releases: only /v1/models needs the key."""
 
     async def health(request: web.Request) -> web.Response:
-        return web.json_response({"status": "ok"})
+        return web.json_response({"status": "ok", "platform": "hermes-agent"})
 
     async def models(request: web.Request) -> web.Response:
         if request.headers.get("Authorization") != f"Bearer {GOOD_KEY}":
@@ -93,6 +93,20 @@ async def test_user_step_rejects_wrong_key(
     assert result["type"] == "form"
     assert result["errors"] == {"base": "invalid_auth"}
     assert result["data_schema"] == {"suggested": user_input}
+
+
+async def test_user_step_rejects_a_model_server(flow: HermesConfigFlow) -> None:
+    """Ollama also serves /v1/models, and accepts any key."""
+
+    async def models(request: web.Request) -> web.Response:
+        return web.json_response({"object": "list", "data": []})
+
+    app = web.Application()
+    app.router.add_get("/v1/models", models)
+    async with TestServer(app) as server:
+        url = str(server.make_url("")).rstrip("/")
+        result = await flow.async_step_user({"url": url, "api_key": "anything"})
+    assert result["errors"] == {"base": "cannot_connect"}
 
 
 @pytest.mark.parametrize("status", [200, 404])
