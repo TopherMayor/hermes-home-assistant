@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Choosing Hermes as the conversation agent works again. Before, every message
+  failed with an error, and on some Home Assistant versions setup failed too.
+- Hermes now remembers earlier messages in the same conversation.
+- Deleting the Hermes entry no longer logs an error or asks for a restart.
+- Setup now tests the API key. Before, it only checked that the gateway was
+  running, so a wrong key was accepted and failed later.
+- The docs and messages named the wrong Hermes setting. The key is
+  `API_SERVER_KEY`, a password you choose yourself, and local models work
+  without a Nous key. `HERMES_API_KEY` still works as a fallback.
+- The setup dialog keeps what you typed when it shows an error.
+- The Git install steps put the files in a folder where Home Assistant could
+  not find them.
+
+### Added
+- Readable labels, help text and error messages in the setup dialog.
+- A quick start in the README, including local models.
+- A configuration reference in the README: every variable and field, which
+  address to use, and settings for common local model servers.
+
 ## [0.2.0] - 2026-06-18
 
 ### Removed

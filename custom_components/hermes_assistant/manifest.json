@@ -5,7 +5,9 @@
     "@TopherMayor"
   ],
   "config_flow": true,
-  "dependencies": [],
+  "dependencies": [
+    "conversation"
+  ],
   "documentation": "https://github.com/TopherMayor/hermes-home-assistant",
   "integration_type": "service",
   "iot_class": "local_polling",

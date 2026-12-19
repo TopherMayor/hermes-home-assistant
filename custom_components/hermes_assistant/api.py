@@ -6,7 +6,18 @@ import os
 import ssl
 from typing import Any
 
+from .const import API_KEY_ENV, LEGACY_API_KEY_ENV
+
 _LOGGER = logging.getLogger(__name__)
+
+
+def api_key_from_env() -> str:
+    """Return the gateway API key from the environment, or an empty string.
+
+    Hermes names this setting API_SERVER_KEY. HERMES_API_KEY is the name this
+    integration used before, and still works as a fallback.
+    """
+    return os.getenv(API_KEY_ENV) or os.getenv(LEGACY_API_KEY_ENV, "")
 
 
 class HermesApiError(Exception):
@@ -32,10 +43,11 @@ class HermesApiClient:
     - POST /v1/runs              — start a background agent run
     - GET  /v1/runs/{run_id}     — get run status
     - GET  /v1/runs/{run_id}/events  — SSE stream of run events
+    - GET  /v1/models            — model list, used to test the API key
     - GET  /health               — simple health check
     - GET  /health/detailed      — rich status including model, context
 
-    Auth: Bearer token in Authorization header (set via api_key or HERMES_API_KEY env var).
+    Auth: Bearer token in Authorization header (set via api_key or the API_SERVER_KEY env var).
     SSL: Uses system CA certs by default. Set HERMES_SSL_NO_VERIFY=1 to disable.
     """
 
@@ -47,7 +59,7 @@ class HermesApiClient:
         timeout: int = 300,
     ):
         self._gateway_url = gateway_url.rstrip("/")
-        self._api_key = api_key or os.getenv("HERMES_API_KEY", "")
+        self._api_key = api_key or api_key_from_env()
         self._name = name
         self._timeout = timeout
         self._session: Any | None = None
@@ -69,6 +81,7 @@ class HermesApiClient:
         json_data: dict | None = None,
         timeout: int | None = None,
         stream: bool = False,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
         """Make an HTTP request to the Hermes API server."""
         import aiohttp
@@ -77,6 +90,7 @@ class HermesApiClient:
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
+            **(extra_headers or {}),
         }
 
         if timeout is None:
@@ -93,7 +107,7 @@ class HermesApiClient:
                     if response.status == 401:
                         raise HermesAuthError(
                             f"Invalid API key for {url}. "
-                            "Set HERMES_API_KEY or configure it in the integration settings."
+                            "It must match API_SERVER_KEY in ~/.hermes/.env on the Hermes host."
                         )
                     if response.status == 403:
                         raise HermesAuthError(
@@ -137,6 +151,20 @@ class HermesApiClient:
         """Get detailed health status (includes model, context info)."""
         result = await self._request("GET", "/health/detailed")
         return result or {}
+
+    async def async_check_api_key(self) -> None:
+        """Raise if this is not a reachable Hermes gateway that accepts the API key.
+
+        Model servers such as Ollama also answer /v1/models, often without a
+        key, so first check that /health identifies itself as Hermes.
+
+        Uses /v1/models because every Hermes release protects it. /health is
+        public, and /health/detailed was public before Hermes v2026.7.1.
+        """
+        health = await self._request("GET", "/health", timeout=15)
+        if not isinstance(health, dict) or health.get("platform") != "hermes-agent":
+            raise HermesApiError("The server answered, but it is not a Hermes gateway")
+        await self._request("GET", "/v1/models", timeout=15)
 
     async def async_get_capabilities(self) -> dict[str, Any]:
         """Get gateway capabilities (model, features, runtime, etc.).
@@ -234,15 +262,14 @@ class HermesApiClient:
             "stream": stream,
         }
 
-        if conversation_id:
-            payload["extra_headers"] = {
-                "X-Hermes-Session-Id": conversation_id
-            }
+        # Hermes keeps the history of the session named in this header
+        headers = {"X-Hermes-Session-Id": conversation_id} if conversation_id else None
 
         response = await self._request(
             "POST",
             "/v1/chat/completions",
             json_data=payload,
+            extra_headers=headers,
         )
 
         if stream:
