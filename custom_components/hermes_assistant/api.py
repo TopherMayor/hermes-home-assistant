@@ -81,6 +81,7 @@ class HermesApiClient:
         json_data: dict | None = None,
         timeout: int | None = None,
         stream: bool = False,
+        extra_headers: dict[str, str] | None = None,
     ) -> Any:
         """Make an HTTP request to the Hermes API server."""
         import aiohttp
@@ -89,6 +90,7 @@ class HermesApiClient:
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
+            **(extra_headers or {}),
         }
 
         if timeout is None:
@@ -260,15 +262,14 @@ class HermesApiClient:
             "stream": stream,
         }
 
-        if conversation_id:
-            payload["extra_headers"] = {
-                "X-Hermes-Session-Id": conversation_id
-            }
+        # Hermes keeps the history of the session named in this header
+        headers = {"X-Hermes-Session-Id": conversation_id} if conversation_id else None
 
         response = await self._request(
             "POST",
             "/v1/chat/completions",
             json_data=payload,
+            extra_headers=headers,
         )
 
         if stream:

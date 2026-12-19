@@ -6,12 +6,17 @@ settings and talk to it directly from the HA UI or voice pipelines.
 """
 
 import logging
+from typing import Literal
+from uuid import uuid4
 
 from homeassistant.components.conversation import (
     AbstractConversationAgent,
+    ConversationInput,
+    ConversationResult,
     get_agent_manager,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import MATCH_ALL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import intent
 
@@ -54,14 +59,14 @@ class HermesConversationAgent(AbstractConversationAgent):
         return entry_data.get("name", "Hermes")
 
     @property
-    def supported_languages(self) -> list[str] | None:
+    def supported_languages(self) -> list[str] | Literal["*"]:
         """Return all supported languages — Hermes is language-agnostic."""
-        return None  # None = all languages
+        return MATCH_ALL
 
     async def async_process(
         self,
-        user_input: intent.ConversationInput,
-    ) -> intent.ConversationResult:
+        user_input: ConversationInput,
+    ) -> ConversationResult:
         """Process a conversation turn from HA Assist / Voice PE.
 
         This is the main entry point — called by HA's conversation pipeline
@@ -86,10 +91,10 @@ class HermesConversationAgent(AbstractConversationAgent):
                 conversation_id=user_input.conversation_id,
             )
 
-        # Build a stable conversation ID from the HA conversation context
-        # We namespace by agent_id so different HA agents get separate histories
-        conv_id = user_input.conversation_id or f"ha_{self._agent_id}"
-        conv_id = f"hermes_ha_{conv_id}"
+        # HA sends the returned conversation_id back on the next turn, so return
+        # it unchanged and add the prefix only for the Hermes session
+        conversation_id = user_input.conversation_id or uuid4().hex
+        conv_id = f"hermes_ha_{conversation_id}"
 
         try:
             # Call Hermes via OpenAI-compatible API
@@ -112,14 +117,9 @@ class HermesConversationAgent(AbstractConversationAgent):
                 response_text[:200],
             )
 
-            return intent.ConversationResult(
-                response=intent.IntentResponse(
-                    agent_name=self.agent_name,
-                    language=user_input.language or "en",
-                ),
-                conversation_id=conv_id,
-                toolbar_element=None,
-            ).with_speech(response_text)
+            response = intent.IntentResponse(language=user_input.language or "en")
+            response.async_set_speech(response_text)
+            return ConversationResult(response=response, conversation_id=conversation_id)
 
         except HermesAuthError as e:
             _LOGGER.error("Hermes auth error: %s", e)
@@ -211,15 +211,11 @@ class HermesConversationAgent(AbstractConversationAgent):
         agent_id: str,
         message: str,
         conversation_id: str | None = None,
-    ) -> intent.ConversationResult:
+    ) -> ConversationResult:
         """Create an error conversation result."""
-        return intent.ConversationResult(
-            response=intent.IntentResponse(
-                agent_name=self.agent_name,
-                language="en",
-            ),
-            conversation_id=conversation_id,
-        ).with_error(message)
+        response = intent.IntentResponse(language="en")
+        response.async_set_error(intent.IntentResponseErrorCode.UNKNOWN, message)
+        return ConversationResult(response=response, conversation_id=conversation_id)
 
 
 async def async_setup_entry(

@@ -50,6 +50,30 @@ jobs:
       - name: Run tests
         run: pytest tests/ -v --cov=custom_components/hermes_assistant --cov-report=term-missing
 
+  home-assistant:
+    name: Real Home Assistant
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Install Home Assistant
+        run: |
+          pip install pytest-homeassistant-custom-component
+          python -c "
+          import json, pathlib, homeassistant
+          path = pathlib.Path(homeassistant.__file__).parent / 'components/conversation/manifest.json'
+          print(*json.loads(path.read_text())['requirements'], sep='\n')
+          " > conversation-requirements.txt
+          pip install -r conversation-requirements.txt
+
+      - name: Run tests
+        run: pytest tests/test_home_assistant.py -v --no-cov
+
   hassfest:
     runs-on: ubuntu-latest
     steps:

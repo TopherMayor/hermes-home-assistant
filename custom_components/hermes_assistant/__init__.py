@@ -11,6 +11,7 @@ import logging
 from datetime import timedelta
 
 import homeassistant.helpers.config_validation as cv
+from homeassistant.components.conversation import async_unset_agent
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -303,9 +304,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     _LOGGER.info("Unloading Hermes Assistant")
 
-    unload_ok = await hass.config_entries.async_unload_entry_setups(entry, PLATFORMS)
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
     if unload_ok:
+        async_unset_agent(hass, entry)
         entry_data = hass.data[DOMAIN].pop(entry.entry_id, {})
         client: HermesApiClient | None = entry_data.get("client")
         if client:

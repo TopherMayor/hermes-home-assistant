@@ -62,7 +62,22 @@ You should get JSON back. A `401` means the key does not match.
 
 ### Using a local model
 
-Choose the model in Hermes, not here. Run `hermes model`, pick **Custom endpoint**, and enter your server's address. For Ollama that is `http://localhost:11434/v1` with no key. Hermes needs a context window of at least 64,000 tokens and Ollama often starts with much less, so stop Ollama and start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`, or set that variable in its service. See the [Hermes provider guide](https://hermes-agent.nousresearch.com/docs/integrations/providers).
+Choose the model in Hermes, not here. On the Hermes machine, run `hermes model` and pick your server:
+
+| Model server | Pick | Address | Context setting |
+|--------------|------|---------|-----------------|
+| Ollama | **Custom endpoint**, no key | `http://localhost:11434/v1` | `OLLAMA_CONTEXT_LENGTH=64000 ollama serve` |
+| LM Studio | **LM Studio** | `http://localhost:1234/v1` | Context Length in the model settings |
+| llama.cpp | **Custom endpoint**, no key | `http://localhost:8080/v1` | `-c 64000 --jinja` |
+| vLLM | **Custom endpoint** | `http://localhost:8000/v1` | `--max-model-len 65536 --enable-auto-tool-choice --tool-call-parser <parser>` |
+
+- `localhost` here means the Hermes machine. If the model server runs on another machine, use that machine's address instead.
+- If Hermes runs in Docker, `localhost` means the container. Use `http://host.docker.internal:<port>/v1` on macOS and Windows, or run the container with `--network host` on Linux.
+- On Windows with WSL2, `localhost` may not reach a model server that runs on Windows itself. The provider guide below covers this.
+- Hermes needs a context window (how much text the model can hold at once) of at least 64,000 tokens, and refuses to start with less. Ollama often defaults to much less, so stop it and start it with the setting above, or set the variable in its service.
+- Pick a model that supports tool calling. For vLLM, `<parser>` depends on the model.
+
+Details for each server are in the [Hermes provider guide](https://hermes-agent.nousresearch.com/docs/integrations/providers).
 
 ---
 
@@ -194,12 +209,18 @@ Three services for scripts and automations:
    - **API Key** — the value of `API_SERVER_KEY` from your Hermes `.env`
    - **Name** — friendly label (default: "Hermes")
 
+   [Configuration](#configuration) explains every field.
+5. To talk to it, choose **Hermes** (or the name you entered) as the conversation agent in **Settings → Voice assistants**
+
 ### Option B — Git (keep up to date)
 
 If `custom_components/hermes_assistant` already exists from an earlier install, delete that folder first. Your settings are stored elsewhere and are kept.
 
+`HA_CONFIG` is the folder that contains your `configuration.yaml`, usually `/config`:
+
 ```bash
-cd $HA_CONFIG
+HA_CONFIG=/config
+cd "$HA_CONFIG"
 git clone https://github.com/TopherMayor/hermes-home-assistant.git
 mkdir -p custom_components
 ln -s ../hermes-home-assistant/custom_components/hermes_assistant custom_components/hermes_assistant
@@ -211,11 +232,61 @@ Restart HA. To update later, run `git pull` in `$HA_CONFIG/hermes-home-assistant
 
 ## Configuration
 
-### Gateway URL
-The base URL of your Hermes gateway. If Hermes runs on the same machine as HA, use `http://localhost:8642`. If Hermes is on another machine (e.g. your WSL/Proxmox host), use the LAN IP, and set `API_SERVER_HOST=0.0.0.0` on the Hermes side: by default Hermes only listens to its own machine. If Home Assistant runs in a container without host networking, `localhost` means the container, so do the same there. (The official container install uses host networking.)
+There are two places to configure, and they share one password:
 
-### API Key
-The password you chose as `API_SERVER_KEY` in `~/.hermes/.env` (at least 16 characters). It is required even for local models. This is the token sent as `Authorization: Bearer <key>` on every request.
+1. **Hermes** has the API server settings, in `~/.hermes/.env` on the machine that runs Hermes.
+2. **Home Assistant** has the Hermes address and the same password, in the setup dialog.
+
+The AI model is a third, separate choice that you make in Hermes. See [using a local model](#using-a-local-model).
+
+### Hermes settings
+
+Put these in `~/.hermes/.env` (in the Hermes Docker image, `/opt/data/.env`). Restart the gateway after every change.
+
+| Variable | Required | Default | What it does |
+|----------|----------|---------|--------------|
+| `API_SERVER_ENABLED` | Yes | `false` | `true` turns on the API server that this integration talks to |
+| `API_SERVER_KEY` | Yes | none | The password you make up, at least 16 characters. Home Assistant sends it with every request |
+| `API_SERVER_HOST` | Only for some setups | `127.0.0.1` | Which network addresses Hermes listens on. `127.0.0.1` accepts only programs on the same machine. `0.0.0.0` accepts other machines too |
+| `API_SERVER_PORT` | No | `8642` | The port Hermes listens on. If you change it, use the same port in the Gateway URL |
+| `API_SERVER_MODEL_NAME` | No | `hermes-agent`, or your Hermes profile name | The name Hermes shows in its model list. It does not choose the AI model |
+| `API_SERVER_CORS_ORIGINS` | No | none | Web pages allowed to call Hermes straight from a browser. Not needed for Home Assistant |
+
+Hermes can also read these from `config.yaml`. The [Hermes API server guide](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server) lists every option.
+
+### Home Assistant fields
+
+| Field | Required | Default | What to enter |
+|-------|----------|---------|---------------|
+| **Name** | No | `Hermes` | A label for this connection |
+| **Gateway URL** | Yes | `http://localhost:8642` | The address of Hermes, not of your model server. No path at the end. See the table below |
+| **API key** | Yes | empty | The exact value of `API_SERVER_KEY` |
+| **Update interval (seconds)** | No | `30` | How often the sensors refresh |
+
+These fields cannot be edited later. To change one, delete the Hermes entry in **Settings → Devices & Services** and add it again.
+
+### Which address to use
+
+| Where Hermes runs | `API_SERVER_HOST` | Gateway URL |
+|-------------------|-------------------|-------------|
+| Same machine as Home Assistant, no containers | leave it out | `http://localhost:8642` |
+| Same machine, Home Assistant in a container **with** host networking (the official container install) | leave it out | `http://localhost:8642` |
+| Same machine, Home Assistant in a container **without** host networking | `0.0.0.0` | `http://<that machine's LAN IP>:8642` |
+| A different machine or virtual machine | `0.0.0.0` | `http://<hermes-host>:8642` |
+| In Docker | `0.0.0.0`, and publish the port with `-p 8642:8642` | As above, by where that Docker machine is |
+
+With `0.0.0.0`, allow port 8642 only from your Home Assistant machine. The key gives full access to Hermes.
+
+### Optional: environment variables for Home Assistant
+
+You do not need these. They are read from the environment of the Home Assistant process, so they mostly suit container installs.
+
+| Variable | What it does |
+|----------|--------------|
+| `HERMES_GATEWAY_URL` | Fills in the Gateway URL field |
+| `API_SERVER_KEY` | Fills in the API key field, and is used when that field is left empty |
+| `HERMES_API_KEY` | The old name for the same thing. Used only when `API_SERVER_KEY` is not set |
+| `HERMES_SSL_NO_VERIFY` | `1` skips the certificate check for `https://` addresses with a self-signed certificate. The gateway event entity and the Health Check button still check it |
 
 ### Optional: SSH for Restart Button
 If you want the **Restart Gateway** button to work, add these to the integration config:

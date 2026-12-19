@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Choosing Hermes as the conversation agent works again. Before, every message
+  failed with an error, and on some Home Assistant versions setup failed too.
+- Hermes now remembers earlier messages in the same conversation.
+- Deleting the Hermes entry no longer logs an error or asks for a restart.
 - Setup now tests the API key. Before, it only checked that the gateway was
   running, so a wrong key was accepted and failed later.
 - The docs and messages named the wrong Hermes setting. The key is
@@ -20,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Readable labels, help text and error messages in the setup dialog.
 - A quick start in the README, including local models.
+- A configuration reference in the README: every variable and field, which
+  address to use, and settings for common local model servers.
 
 ## [0.2.0] - 2026-06-18
 

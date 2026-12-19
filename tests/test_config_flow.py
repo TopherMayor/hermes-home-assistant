@@ -95,14 +95,20 @@ async def test_user_step_rejects_wrong_key(
     assert result["data_schema"] == {"suggested": user_input}
 
 
-async def test_user_step_rejects_a_model_server(flow: HermesConfigFlow) -> None:
-    """Ollama also serves /v1/models, and accepts any key."""
+@pytest.mark.parametrize("has_health", [False, True])
+async def test_user_step_rejects_a_model_server(flow: HermesConfigFlow, has_health: bool) -> None:
+    """Model servers also serve /v1/models, and some serve a /health of their own."""
 
     async def models(request: web.Request) -> web.Response:
         return web.json_response({"object": "list", "data": []})
 
+    async def health(request: web.Request) -> web.Response:
+        return web.json_response({"status": "ok"})
+
     app = web.Application()
     app.router.add_get("/v1/models", models)
+    if has_health:
+        app.router.add_get("/health", health)
     async with TestServer(app) as server:
         url = str(server.make_url("")).rstrip("/")
         result = await flow.async_step_user({"url": url, "api_key": "anything"})
