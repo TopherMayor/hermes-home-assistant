@@ -33,6 +33,14 @@ mypy custom_components/hermes_assistant/
 pytest tests/ -v
 ```
 
+### Testing against a live gateway
+
+`tests/test_live_gateway.py` is skipped unless you name a gateway. Use one made for testing: the tests send messages, and each one uses your model.
+
+```bash
+HERMES_TEST_URL=http://localhost:8642 HERMES_TEST_KEY=YOUR_KEY pytest tests/test_live_gateway.py -v
+```
+
 ## Project Structure
 
 ```
@@ -46,6 +54,7 @@ custom_components/hermes_assistant/
 ├── conversation.py
 ├── event.py
 ├── manifest.json
+├── runs.py
 ├── sensor.py
 └── services.yaml
 ```

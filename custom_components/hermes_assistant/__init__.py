@@ -6,16 +6,19 @@ Provides:
 - Services and events for deep Hermes integration
 """
 
-import datetime
 import logging
+from collections.abc import Callable
 from datetime import timedelta
+from typing import Any
 
 import homeassistant.helpers.config_validation as cv
+import voluptuous as vol
 from homeassistant.components.conversation import async_unset_agent
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
 
 from .api import (
     HermesApiClient,
@@ -25,8 +28,25 @@ from .api import (
     api_key_from_env,
 )
 from .const import DOMAIN, PLATFORMS
+from .runs import async_watch_run
 
 _LOGGER = logging.getLogger(__name__)
+
+_TEXT = vol.All(cv.string, vol.Length(min=1))
+_CONVERSATION_SCHEMA = vol.Schema(
+    {
+        vol.Required("message"): _TEXT,
+        vol.Optional("agent_id", default="default"): cv.string,
+        vol.Optional("conversation_id"): cv.string,
+        vol.Optional("system_prompt"): cv.string,
+    }
+)
+_SEND_MESSAGE_SCHEMA = vol.Schema(
+    {vol.Required("message"): _TEXT, vol.Optional("session_id"): cv.string}
+)
+_TRIGGER_RUN_SCHEMA = vol.Schema(
+    {vol.Required("goal"): _TEXT, vol.Optional("agent_id", default="default"): cv.string}
+)
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -73,10 +93,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         The /v1/capabilities endpoint provides: model, platform, features,
         runtime, auth. The merged dict gives the sensor entities a richer
         set of keys to display.
-
-        Sensors that have no corresponding data source (e.g. context_pct,
-        rss_mb, error_count) will continue to show "unknown" until the
-        gateway exposes those metrics.
         """
         try:
             detailed = await client.async_get_detailed_health()
@@ -84,9 +100,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return {"error": "auth_failed"}
         except HermesConnectionError:
             return {"error": "connection_failed"}
-        except Exception as e:
+        except (HermesApiError, ValueError) as e:
             _LOGGER.debug("Detailed health fetch error: %s", e)
-            detailed = {}
+            return {"error": "api_error"}
 
         try:
             caps = await client.async_get_capabilities()
@@ -104,25 +120,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             toolsets = []
             skills = []
 
-        # Compute uptime from updated_at - the gateway's "started" time
-        # is implicit; we approximate by tracking the first-seen updated_at
-        # and computing elapsed seconds. Stored on the client.
-        uptime = None
-        if isinstance(detailed, dict) and detailed.get("updated_at"):
-            try:
-                last_update = datetime.datetime.fromisoformat(
-                    detailed["updated_at"].replace("Z", "+00:00")
-                )
-                now = datetime.datetime.now(datetime.UTC)
-                # We approximate gateway start as 24h before first-seen updated_at.
-                # A better implementation would have the gateway report a start time.
-                if not hasattr(client, "_first_seen"):
-                    client._first_seen = now
-                    client._gateway_started_at = last_update - datetime.timedelta(hours=24)
-                uptime = int((now - client._gateway_started_at).total_seconds())
-            except (ValueError, TypeError):
-                pass
-
         # Build merged data dict
         merged = dict(detailed or {})
 
@@ -132,10 +129,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 merged["model"] = caps["model"]
             if caps.get("platform") and not merged.get("platform"):
                 merged["platform"] = caps["platform"]
-            # Auth type → "provider" sensor (e.g. "bearer")
-            auth_info = caps.get("auth", {})
-            if isinstance(auth_info, dict) and auth_info.get("type"):
-                merged["provider"] = auth_info["type"]
 
         # Map /health/detailed fields to sensor keys
         if isinstance(merged.get("active_agents"), int):
@@ -150,14 +143,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             )
             merged["error_count"] = not_connected
 
-        if uptime is not None:
-            merged["uptime_seconds"] = uptime
-
         # Compute session-derived metrics from /api/sessions
         if isinstance(sessions, list) and sessions:
-            import time as _time
-            now_ts = _time.time()
-            today_start = now_ts - (now_ts % 86400)  # midnight UTC today
+            now_ts = dt_util.utcnow().timestamp()
+            today = dt_util.start_of_local_day()
+            today_start = today.timestamp()
 
             active_sessions = 0
             tokens_today = 0
@@ -175,18 +165,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 started_at = sess.get("started_at") or 0
                 ended_at = sess.get("ended_at")
 
-                # Active = no ended_at OR ended_at > now - 1 minute
-                if ended_at is None:
+                # Hermes never ends API sessions, so count those used in the last 5 minutes
+                if ended_at is None and now_ts - (sess.get("last_active") or now_ts) < 300:
                     active_sessions += 1
 
-                # Tokens today = sum of all token types for sessions started today
+                # Sessions started today. Reasoning tokens are part of the output tokens
                 if started_at >= today_start:
                     tokens_today += (
                         (sess.get("input_tokens") or 0)
                         + (sess.get("output_tokens") or 0)
                         + (sess.get("cache_read_tokens") or 0)
                         + (sess.get("cache_write_tokens") or 0)
-                        + (sess.get("reasoning_tokens") or 0)
                     )
                     cost_today += sess.get("estimated_cost_usd") or 0
 
@@ -198,7 +187,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                     + (latest.get("output_tokens") or 0)
                     + (latest.get("cache_read_tokens") or 0)
                     + (latest.get("cache_write_tokens") or 0)
-                    + (latest.get("reasoning_tokens") or 0)
                 )
 
             # Set model from the most recent session (actual LLM being used,
@@ -215,7 +203,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             merged["estimated_cost_today"] = round(cost_today, 4)
 
             # Yesterday's totals for trend comparison
-            yesterday_start = today_start - 86400
+            yesterday_start = dt_util.start_of_local_day(today - timedelta(hours=12)).timestamp()
             cost_yesterday = 0.0
             tokens_yesterday = 0
             for sess in sessions:
@@ -227,7 +215,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                         + (sess.get("output_tokens") or 0)
                         + (sess.get("cache_read_tokens") or 0)
                         + (sess.get("cache_write_tokens") or 0)
-                        + (sess.get("reasoning_tokens") or 0)
                     )
             merged["estimated_cost_yesterday"] = round(cost_yesterday, 4)
             merged["tokens_yesterday"] = tokens_yesterday
@@ -291,7 +278,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     }
 
     # Register services
-    await _register_services(hass, client, entry.entry_id)
+    _register_services(hass, entry, client, gateway_url)
 
     # Forward discovery so Hermes gateway gets HA events
     # (Hermes HomeAssistant adapter watches state_changed via WebSocket)
@@ -324,102 +311,53 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unload_ok
 
 
-async def _register_services(
-    hass: HomeAssistant, client: HermesApiClient, entry_id: str
+def _register_services(
+    hass: HomeAssistant, entry: ConfigEntry, client: HermesApiClient, gateway_url: str
 ) -> None:
-    """Register custom services for deep Hermes integration."""
+    """Register the actions. Each one returns its result as response data."""
 
-    async def hermes_conversation_service(call: ServiceCall) -> dict:
-        """Send a conversation message to Hermes and return the response.
-
-        Usage from HA automations:
-          service: hermes_assistant.hermes_conversation
-          data:
-            message: "Turn off the living room lights"
-            agent_id: "default"  # optional
-        """
-        message = call.data.get("message", "")
-        agent_id = call.data.get("agent_id", "default")
-        conversation_id = call.data.get("conversation_id")
-
-        if not message:
-            return {"error": "message is required"}
-
-        try:
-            response = await client.async_converse(
-                message=message,
-                agent_id=agent_id,
-                conversation_id=conversation_id or None,
+    async def hermes_conversation(call: ServiceCall) -> dict[str, Any]:
+        """Send a conversation message and return the reply."""
+        return {
+            "response": await client.async_converse(
+                message=call.data["message"],
+                agent_id=call.data["agent_id"],
+                conversation_id=call.data.get("conversation_id"),
+                system_prompt=call.data.get("system_prompt"),
             )
-            return {"response": response}
-        except HermesAuthError as e:
-            return {"error": f"Authentication failed: {e}"}
-        except HermesApiError as e:
-            return {"error": f"API error: {e}"}
-        except Exception as e:
-            _LOGGER.error("Conversation service error: %s", e)
-            return {"error": str(e)}
+        }
 
-    async def hermes_send_message_service(call: ServiceCall) -> dict:
-        """Send a structured message to Hermes via the API server.
-
-        Usage from HA automations:
-          service: hermes_assistant.hermes_send_message
-          data:
-            message: "What's the temperature in the kitchen?"
-            session_id: "abc123"  # optional
-        """
-        message = call.data.get("message", "")
-        session_id = call.data.get("session_id")
-
-        if not message:
-            return {"error": "message is required"}
-
-        try:
-            response = await client.async_send_message(
-                message=message,
-                session_id=session_id or None,
+    async def hermes_send_message(call: ServiceCall) -> dict[str, Any]:
+        """Send a message through the Responses API and return the reply."""
+        return {
+            "response": await client.async_send_message(
+                message=call.data["message"], session_id=call.data.get("session_id")
             )
-            return {"response": response}
-        except HermesApiError as e:
-            return {"error": f"API error: {e}"}
-        except Exception as e:
-            _LOGGER.error("Send message service error: %s", e)
-            return {"error": str(e)}
+        }
 
-    async def hermes_trigger_run_service(call: ServiceCall) -> dict:
-        """Trigger a background run in Hermes and return immediately.
+    async def hermes_trigger_run(call: ServiceCall) -> dict[str, Any]:
+        """Start a background run and return its ID. Events report the result."""
+        run = await client.async_trigger_run(
+            goal=call.data["goal"], agent_id=call.data["agent_id"]
+        )
+        entry.async_create_background_task(
+            hass,
+            async_watch_run(hass, client, gateway_url, run["run_id"]),
+            f"{DOMAIN} run {run['run_id']}",
+        )
+        return run
 
-        Usage from HA automations:
-          service: hermes_assistant.hermes_trigger_run
-          data:
-            goal: "Check all lights are off and report back"
-            agent_id: "default"
-        """
-        goal = call.data.get("goal", "")
-        agent_id = call.data.get("agent_id", "default")
+    def register(name: str, action: Callable, schema: vol.Schema) -> None:
+        async def handle(call: ServiceCall) -> dict[str, Any]:
+            try:
+                return await action(call)
+            except (HermesApiError, HermesAuthError, HermesConnectionError, ValueError) as err:
+                raise HomeAssistantError(f"Hermes: {err}") from err
 
-        if not goal:
-            return {"error": "goal is required"}
+        hass.services.async_register(
+            DOMAIN, name, handle, schema=schema, supports_response=SupportsResponse.OPTIONAL
+        )
 
-        try:
-            result = await client.async_trigger_run(
-                goal=goal,
-                agent_id=agent_id,
-            )
-            return {"run_id": result.get("run_id"), "status": result.get("status")}
-        except HermesApiError as e:
-            return {"error": f"API error: {e}"}
-        except Exception as e:
-            _LOGGER.error("Trigger run service error: %s", e)
-            return {"error": str(e)}
-
-    hass.services.async_register(
-        DOMAIN, "hermes_conversation", hermes_conversation_service
-    )
-    hass.services.async_register(
-        DOMAIN, "hermes_send_message", hermes_send_message_service
-    )
-    hass.services.async_register(
-        DOMAIN, "hermes_trigger_run", hermes_trigger_run_service
-    )
+    register("hermes_conversation", hermes_conversation, _CONVERSATION_SCHEMA)
+    register("hermes_send_message", hermes_send_message, _SEND_MESSAGE_SCHEMA)
+    register("hermes_trigger_run", hermes_trigger_run, _TRIGGER_RUN_SCHEMA)

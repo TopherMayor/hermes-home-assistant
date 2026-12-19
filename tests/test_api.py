@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
 
 import pytest
@@ -13,6 +14,7 @@ from custom_components.hermes_assistant.api import (
     HermesApiError,
     HermesAuthError,
     HermesConnectionError,
+    HermesTimeoutError,
 )
 
 Handler = Callable[[web.Request], web.StreamResponse]
@@ -114,10 +116,50 @@ async def test_trigger_run_returns_run_id_and_status(gateway) -> None:
     result = await HermesApiClient(url, "key").async_trigger_run("do it", session_key="s1")
     assert result == {"run_id": "r1", "status": "queued"}
     assert requests[0]["headers"]["X-Hermes-Session-Key"] == "s1"
-    assert requests[0]["body"] == '{"goal": "do it", "agent_id": "default"}'
+    # Hermes takes an unknown model name for a real model, so "default" is not sent
+    assert requests[0]["body"] == '{"input": "do it"}'
+    await HermesApiClient(url, "key").async_trigger_run("do it", agent_id="fast")
+    assert requests[1]["body"] == '{"model": "fast", "input": "do it"}'
 
 
 async def test_trigger_run_rate_limited(gateway) -> None:
     url, _ = await gateway({("POST", "/v1/runs"): _status(429)})
-    with pytest.raises(HermesApiError, match="Rate limited"):
+    with pytest.raises(HermesApiError, match="429"):
         await HermesApiClient(url, "key").async_trigger_run("goal")
+
+
+async def test_send_message_skips_tool_calls_and_names_the_conversation(gateway) -> None:
+    output = [
+        {"type": "function_call", "name": "web_search", "arguments": "{}"},
+        {"type": "function_call_output", "output": [{"type": "input_text", "text": "raw"}]},
+        {"type": "message", "content": [{"type": "output_text", "text": "the answer"}]},
+    ]
+    url, requests = await gateway({("POST", "/v1/responses"): _json({"output": output})})
+    assert await HermesApiClient(url, "key").async_send_message("hi", "kitchen") == "the answer"
+    assert requests[0]["body"] == '{"input": "hi", "conversation": "kitchen"}'
+
+
+async def test_failed_turn_with_status_200_is_an_error(gateway) -> None:
+    choice = {"finish_reason": "error", "message": {"content": "no such model"}}
+    url, _ = await gateway(
+        {
+            ("POST", "/v1/chat/completions"): _json({"choices": [choice]}),
+            ("POST", "/v1/responses"): _json(
+                {"status": "failed", "error": {"message": "no such model"}, "output": []}
+            ),
+        }
+    )
+    client = HermesApiClient(url, "key")
+    for send in (client.async_converse, client.async_send_message):
+        with pytest.raises(HermesApiError, match="no such model"):
+            await send("hi")
+
+
+async def test_slow_reply_is_a_timeout_not_a_lost_connection(gateway) -> None:
+    async def slow(request: web.Request) -> web.StreamResponse:
+        await asyncio.sleep(5)
+        return web.json_response({})
+
+    url, _ = await gateway({("POST", "/v1/chat/completions"): slow})
+    with pytest.raises(HermesTimeoutError):
+        await HermesApiClient(url, "key", timeout=1).async_converse("hi")

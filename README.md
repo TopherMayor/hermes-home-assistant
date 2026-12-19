@@ -3,7 +3,7 @@
 [![CI](https://github.com/TopherMayor/hermes-home-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/TopherMayor/hermes-home-assistant/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-Talk to your own [Hermes Agent](https://github.com/NousResearch/hermes-agent) from Home Assistant. This integration adds Hermes as an **Assist / Voice PE** conversation agent, plus health sensors, run events, buttons and automation services.
+Talk to your own [Hermes Agent](https://github.com/NousResearch/hermes-agent) from Home Assistant. This integration adds Hermes as an **Assist / Voice PE** conversation agent, plus health sensors, run events, buttons and actions for automations.
 
 It works with any model Hermes can use, **including local ones such as Ollama**. You do not need a paid Nous account.
 
@@ -20,10 +20,11 @@ New here? Go to the [quick start](#quick-start).
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Platforms](#platforms)
-- [Services](#services)
+- [Actions](#actions)
 - [Events](#events)
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
+- [Roadmap](./ROADMAP.md)
 - [Changelog](./CHANGELOG.md)
 
 ---
@@ -86,105 +87,89 @@ Details for each server are in the [Hermes provider guide](https://hermes-agent.
 ### 🌙 Assist Conversation Agent
 Hermes appears as a native `conversation` agent in Home Assistant's Assist / Voice PE pipeline. Select **Hermes** as your voice assistant in **Settings → Voice Assistants** and chat from the HA UI or any voice-enabled surface.
 
-### 📡 Event Entities
-Real-time Hermes run lifecycle events exposed as Home Assistant event entities:
+### 📡 Events
+Hermes events that automations can react to. See [Events](#events) for the data each one carries.
 
-| HA Event | Trigger |
-|----------|---------|
-| `hermes_assistant_run_started` | Background run begins |
-| `hermes_assistant_run_completed` | Run finishes successfully |
-| `hermes_assistant_run_failed` | Run errors out |
-| `hermes_assistant_run_approval_required` | Approval needed before proceeding |
-| `hermes_assistant_gateway_healthy` | Gateway transitions to healthy |
-| `hermes_assistant_gateway_unhealthy` | Gateway transitions to unhealthy |
-| `hermes_assistant_health_check_completed` | Manual health check button pressed |
+| HA event | When it fires |
+|----------|---------------|
+| `hermes_assistant_run_started` | A background run starts |
+| `hermes_assistant_run_approval_required` | A run waits for approval in Hermes |
+| `hermes_assistant_run_completed` | A run finishes |
+| `hermes_assistant_run_failed` | A run fails, the gateway crashes during it, or Hermes no longer knows it |
+| `hermes_assistant_run_cancelled` | A run is stopped, also by a normal gateway restart |
+| `hermes_assistant_gateway_healthy` | The gateway becomes healthy again |
+| `hermes_assistant_gateway_unhealthy` | The gateway reports a problem or cannot be reached |
+| `hermes_assistant_health_check_completed` | The Health Check button got an answer |
+| `hermes_assistant_health_check_failed` | The Health Check button got no answer |
 
-Use these in automations to react when Hermes tasks finish or when the gateway status changes.
+Run events are sent for runs started with `hermes_trigger_run`. The gateway events also appear in the **Hermes Gateway Events** entity.
 
-### 📊 Diagnostic Sensors (9 entities)
-Gateway health sensors available in HA's entity picker:
+### 📊 Diagnostic sensors (12 entities)
 
-| Sensor | Description | Device Class |
-|--------|-------------|--------------|
-| Hermes Model | Active LLM model name | `enum` |
-| Context Usage | Context window utilization % | `percentage` |
-| Context Limit | Total context window tokens | `data_size` |
-| Gateway Uptime | Seconds since gateway started | `duration` |
-| Active Threads | Currently running conversation threads | — |
-| Memory Usage | RSS memory in MB | `data_size` |
-| Error Count | Errors since gateway start | `enum` |
-| Hermes Version | Gateway software version | `enum` |
-| LLM Provider | Current provider name | `enum` |
+| Sensor | What it shows |
+|--------|---------------|
+| Hermes Model | Model used by the latest session, or `hermes-agent` before the first one |
+| Hermes Version | Version of the gateway |
+| Last Session Tokens | Tokens used by the latest session |
+| Tokens Today, Tokens Yesterday | Tokens of sessions started that day, in Home Assistant's time zone |
+| Token Trend | Change from yesterday to today, in % |
+| Cost Today, Cost Yesterday | Cost in USD as estimated by Hermes, `0` when it has no price for the model |
+| Cost Trend | Change from yesterday to today, in % |
+| Active Threads | Agents working right now |
+| Active Sessions | Sessions used in the last 5 minutes |
+| Error Count | Hermes platforms that are not connected |
+
+Token and cost totals cover the 200 most recent sessions. The sensors are unavailable while the gateway cannot be reached. Two binary sensors, **Hermes Online** and **Hermes Connection Quality**, keep reporting.
 
 ### 🔘 Control Buttons
-Available in HA's developer-tools → Services panel or as buttons on a dashboard:
+Available on the device page or as buttons on a dashboard:
 
 | Button | Action |
 |--------|--------|
 | **Refresh Sensors** | Force an immediate coordinator refresh |
-| **Health Check** | Hit `/health/detailed`, fire `health_check_completed/failed` events |
-| **Clear Conversation History** | Wipe the conversation agent's tracked history |
+| **Health Check** | Ask the gateway for its status and fire a `health_check_completed` or `health_check_failed` event |
+| **Clear Conversation History** | Make the Assist agent start fresh. Hermes keeps the old sessions |
 | **Restart Gateway** *(optional)* | SSH to the Hermes host and run `hermes gateway restart` |
 
-### 🔌 Automation Services
-Three services for scripts and automations:
+### 🔌 Actions
+Three actions for scripts and automations:
 
-| Service | Description |
-|---------|-------------|
-| `hermes_assistant.hermes_conversation` | Send a message and receive the full response synchronously |
-| `hermes_assistant.hermes_send_message` | Send via the Responses API with conversation tracking |
-| `hermes_assistant.hermes_trigger_run` | Start a background run, get a `run_id` for later polling |
+| Action | Description |
+|--------|-------------|
+| `hermes_assistant.hermes_conversation` | Send a message and wait for the answer |
+| `hermes_assistant.hermes_send_message` | The same through the Hermes Responses API |
+| `hermes_assistant.hermes_trigger_run` | Start a background run. An event reports the result |
 
 ---
 
 ## Architecture
 
+```mermaid
+flowchart LR
+  subgraph HA[Home Assistant]
+    C[conversation.py<br/>Assist agent]
+    A[__init__.py<br/>3 actions, status polling]
+    R[runs.py<br/>background run events]
+    E[sensor, binary_sensor,<br/>button, event]
+    API[api.py<br/>HermesApiClient]
+    C --> API
+    A --> API
+    R --> API
+    E --> A
+  end
+  API -- "HTTP :8642, Bearer token" --> G
+  subgraph H[Hermes machine]
+    G[API server] --> AG[Hermes Agent<br/>model and tools]
+  end
 ```
-┌─────────────────────────────────────────────────────┐
-│                   Home Assistant                    │
-│                                                      │
-│  ┌────────────────────────────────────────────────┐  │
-│  │  hermes_assistant integration                  │  │
-│  │                                                 │  │
-│  │  ┌───────────────┐  ┌──────────────────────┐  │  │
-│  │  │ api.py         │  │  config_flow.py     │  │  │
-│  │  │ HermesApiClient│  │  Manual URL + key   │  │  │
-│  │  │ GET /health    │  │  connection test    │  │  │
-│  │  │ POST /v1/runs  │  └──────────────────────┘  │  │
-│  │  │ POST /v1/resps  │                           │  │
-│  │  └───────┬─────────┘                           │  │
-│  │          │                                     │  │
-│  │  ┌───────┴──────────────────────────────────┐ │  │
-│  │  │  conversation.py — Assist agent (NATIVE)  │ │  │
-│  │  │  sensor.py     — 9 health sensors        │ │  │
-│  │  │  binary_sensor.py — online/offline + quality│ │  │
-│  │  │  button.py     — 4 control buttons       │ │  │
-│  │  │  event.py      — gateway/run event entities│ │  │
-│  │  │  __init__.py   — 3 HA services           │ │  │
-│  │  └───────────────────────────────────────────┘ │  │
-│  └────────────────────────────────────────────────┘  │
-└─────────────────────────────────────────────────────┘
-                │ HTTP :8642 / Bearer token
-                ▼
-┌─────────────────────────────────────────────────────┐
-│                   Hermes gateway                    │
-│                                                      │
-│  ┌──────────────────────────────────────────────────┐│
-│  │  api_server.py  — API server platform            ││
-│  │  POST /v1/responses   → /v1/responses/stream     ││
-│  │  POST /v1/runs        → /v1/runs/{id}/events     ││
-│  │  GET  /health/detailed → resource + model status  ││
-│  └──────────────────────────────────────────────────┘│
-│                         │                            │
-│                         ▼                            │
-│  ┌──────────────────────────────────────────────────┐│
-│  │  Hermes Agent Core (LLM + tool execution)         ││
-│  │  ↳ ha_list_entities, ha_call_service, terminal,  ││
-│  │    file, delegation, kanban, github, home_assist,││
-│  │    spotify, ...                                  ││
-│  └──────────────────────────────────────────────────┘│
-└─────────────────────────────────────────────────────┘
-```
+
+| Used for | Hermes endpoint |
+|----------|-----------------|
+| Assist and `hermes_conversation` | `POST /v1/chat/completions` |
+| `hermes_send_message` | `POST /v1/responses` |
+| `hermes_trigger_run` | `POST /v1/runs`, then `GET /v1/runs/{id}` every 5 seconds |
+| Sensors and gateway events | `GET /health/detailed`, `GET /api/sessions`, `GET /v1/capabilities` |
+| Setup | `GET /health`, `GET /v1/models` |
 
 ---
 
@@ -286,7 +271,7 @@ You do not need these. They are read from the environment of the Home Assistant 
 | `HERMES_GATEWAY_URL` | Fills in the Gateway URL field |
 | `API_SERVER_KEY` | Fills in the API key field, and is used when that field is left empty |
 | `HERMES_API_KEY` | The old name for the same thing. Used only when `API_SERVER_KEY` is not set |
-| `HERMES_SSL_NO_VERIFY` | `1` skips the certificate check for `https://` addresses with a self-signed certificate. The gateway event entity and the Health Check button still check it |
+| `HERMES_SSL_NO_VERIFY` | `1` skips the certificate check for `https://` addresses with a self-signed certificate. |
 
 ### Optional: SSH for Restart Button
 If you want the **Restart Gateway** button to work, add these to the integration config:
@@ -297,7 +282,7 @@ If you want the **Restart Gateway** button to work, add these to the integration
 | `ssh_user` | SSH username. Set this to a dedicated non-root user; if it is left empty, the button connects as `root` |
 | `ssh_key_path` | Path to the private SSH key used by Home Assistant |
 
-The SSH key must be authorized on the Hermes host.
+The SSH key must be authorized on the Hermes host, and the host must be in the `known_hosts` file of the user that runs Home Assistant.
 
 **Use a non-root account.** The button only needs to run `hermes gateway restart`. Create a dedicated user on the Hermes host that can run that command and nothing else. For example, add a `command="hermes gateway restart"` restriction to its entry in `authorized_keys`. The `root` fallback is kept so existing setups keep working, and may change in a future major version.
 
@@ -310,75 +295,82 @@ These fields are not in the setup dialog. The Restart Gateway button appears onl
 | Platform | Entities Created | Config Entry |
 |----------|-----------------|--------------|
 | `conversation` | 1 Assist agent | ✅ |
-| `sensor` | 9 health sensors | ✅ |
+| `sensor` | 12 diagnostic sensors | ✅ |
 | `binary_sensor` | Online/offline + connection quality | ✅ |
-| `button` | 4 buttons (restart requires SSH config) | ✅ |
-| `event` | Run lifecycle + gateway events | ✅ |
+| `button` | 3 buttons, plus Restart Gateway with SSH set up | ✅ |
+| `event` | 1 entity with the latest gateway event | ✅ |
 
 ---
 
-## Services
+## Actions
 
-All three services are under the `hermes_assistant` domain in HA's developer-tools → Services panel.
+All three are in **Developer tools → Actions**, under `hermes_assistant`. To use the answer in a later step, add `response_variable`. If Hermes cannot be reached or returns an error, the action fails and the script stops.
 
 ### `hermes_conversation`
 
-Blocking send-and-wait. Returns the full response text.
+Sends a message and waits for the answer.
 
 ```yaml
-service: hermes_assistant.hermes_conversation
-data:
-  message: "Turn off the living room lights"
-  system_prompt: "You are a smart home assistant."
+- action: hermes_assistant.hermes_conversation
+  data:
+    message: "Which lights are still on?"
+    system_prompt: "Answer in one sentence."
+    conversation_id: "evening-check"
+  response_variable: hermes
+- action: notify.persistent_notification
+  data:
+    message: "{{ hermes.response }}"
 ```
 
-Response: a `conversation_completed` event is fired with `text` and `tool_calls`.
+| Field | Required | What it does |
+|-------|----------|--------------|
+| `message` | Yes | The text to send |
+| `system_prompt` | No | Extra instructions for this message |
+| `conversation_id` | No | A name you choose, such as `evening-check`. Calls with the same name share one conversation |
+| `agent_id` | No | The name of a model route set up in Hermes. Leave it out to use the model chosen there |
 
 ### `hermes_send_message`
 
-Stateful send via the Responses API. Tracks conversation context.
-
-```yaml
-service: hermes_assistant.hermes_send_message
-data:
-  message: "What's the weather like?"
-```
+The same through the Responses API. It takes `message` and an optional `session_id`, which works like `conversation_id` above. The answer is in `response`.
 
 ### `hermes_trigger_run`
 
-Fire-and-forget background task. Returns a `run_id` immediately.
+Starts a background run and continues at once. It takes `goal` and an optional `agent_id`, and returns `run_id` and `status`.
 
 ```yaml
-service: hermes_assistant.hermes_trigger_run
-data:
-  message: "List all my Home Assistant entities"
-  metadata:
-    source: "automation"
-    triggered_by: "morning_routine"
+- action: hermes_assistant.hermes_trigger_run
+  data:
+    goal: "Summarize today's error log"
+  response_variable: run
 ```
-
-After completion, HA fires `hermes_assistant_run_completed` with the run result.
 
 ---
 
 ## Events
 
-Subscribe to Hermes events in automations using the **Event** entity:
+This automation shows the result of every background run:
 
 ```yaml
-trigger:
-  - platform: event
+triggers:
+  - trigger: event
     event_type: hermes_assistant_run_completed
-
-action:
-  - alias: "Log the response"
-    logger.info:
-      message: "Hermes run done: {{ trigger.event.data }}"
+actions:
+  - action: notify.persistent_notification
+    data:
+      title: "Hermes run finished"
+      message: "{{ trigger.event.data.output }}"
 ```
 
-### Gateway Event Polling
+| Events | Data |
+|--------|------|
+| `run_*` | `run_id`, `gateway_url`, `status`. Finished runs add `output`, and `error` if they failed. Approval requests add `approval` with the `command` and its `description` |
+| `gateway_*` | `gateway_url`, `status`, `error` |
+| `health_check_completed` | `gateway_url`, `status`, `version`, `gateway_state`, `active_agents` |
+| `health_check_failed` | `gateway_url`, `error` |
+| `history_cleared` | `entry_id` |
+| `restart_initiated`, `restart_failed` | `entry_id`, `ssh_host`, and `error` if it failed |
 
-`event.py` polls `GET /health/detailed` every 30 seconds and fires `gateway_healthy` / `gateway_unhealthy` events on status transitions — useful for network-resilient automation.
+All names start with `hermes_assistant_`. Gateway events follow the update interval from the setup dialog. Runs are checked every 5 seconds, also across a gateway restart. Restarting Home Assistant or reloading the integration ends that watch, so a run still going at that moment sends no more events. Approve or deny a waiting run in Hermes.
 
 ---
 
@@ -407,10 +399,11 @@ The key saved in Home Assistant cannot be edited. If you added the integration w
 - Restart HA after installing the integration
 - Check **Settings → System → Logs** for `hermes_assistant` errors
 
-### Sensors stuck on "offline"
-- The coordinator retries with exponential backoff
-- If Hermes restarts, sensors recover automatically after the next successful poll
-- Run a **Health Check** button press to force an immediate retry
+### Sensors are unavailable
+The gateway cannot be reached. **Hermes Online** has the reason in its `last_error` attribute. The sensors recover on the next update after Hermes is back, or at once with **Refresh Sensors**.
+
+### "Hermes took too long to answer"
+Home Assistant waits up to 5 minutes for an answer. For longer jobs, use [`hermes_trigger_run`](#hermes_trigger_run).
 
 ### Restart button not appearing
 - Requires `ssh_host` configured in the integration config
@@ -419,6 +412,7 @@ The key saved in Home Assistant cannot be edited. If you added the integration w
   # From the HA machine:
   ssh -i /path/to/key.pem ssh_user@hermes_host "echo ok"
   ```
+  If you limited the key to the restart command as suggested [above](#optional-ssh-for-restart-button), this test restarts Hermes instead.
 
 ### "No module named 'asyncssh'" in restart button
 ```bash
