@@ -8,7 +8,6 @@ Provides:
 
 import datetime
 import logging
-import os
 from datetime import timedelta
 
 import homeassistant.helpers.config_validation as cv
@@ -17,7 +16,13 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .api import HermesApiClient, HermesApiError, HermesAuthError, HermesConnectionError
+from .api import (
+    HermesApiClient,
+    HermesApiError,
+    HermesAuthError,
+    HermesConnectionError,
+    api_key_from_env,
+)
 from .const import DOMAIN, PLATFORMS
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,7 +42,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Get configuration
     gateway_url = entry.data.get("gateway_url", "http://localhost:8642")
-    api_key = entry.data.get("api_key", os.getenv("HERMES_API_KEY", ""))
+    api_key = entry.data.get("api_key") or api_key_from_env()
     name = entry.data.get("name", "Hermes")
     poll_interval = entry.data.get("poll_interval", 30)
 

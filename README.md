@@ -3,12 +3,17 @@
 [![CI](https://github.com/TopherMayor/hermes-home-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/TopherMayor/hermes-home-assistant/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A native Home Assistant integration that brings Hermes Agent into the **Assist / Voice PE pipeline**, with health sensors, event entities, buttons, and automation services.
+Talk to your own [Hermes Agent](https://github.com/NousResearch/hermes-agent) from Home Assistant. This integration adds Hermes as an **Assist / Voice PE** conversation agent, plus health sensors, run events, buttons and automation services.
+
+It works with any model Hermes can use, **including local ones such as Ollama**. You do not need a paid Nous account.
+
+New here? Go to the [quick start](#quick-start).
 
 ---
 
 ## Contents
 
+- [Quick start](#quick-start)
 - [Features](#features)
 - [Architecture](#architecture)
 - [Requirements](#requirements)
@@ -20,6 +25,44 @@ A native Home Assistant integration that brings Hermes Agent into the **Assist /
 - [Troubleshooting](#troubleshooting)
 - [Contributing](#contributing)
 - [Changelog](./CHANGELOG.md)
+
+---
+
+## Quick start
+
+**1. Turn on the Hermes API server.** On the machine that runs Hermes, add this to `~/.hermes/.env`:
+
+```bash
+API_SERVER_ENABLED=true
+API_SERVER_KEY=choose-a-long-random-password
+# Only if Home Assistant runs on a different machine,
+# or in a container without host networking:
+API_SERVER_HOST=0.0.0.0
+```
+
+`API_SERVER_KEY` is a password **you make up yourself**, at least 16 characters long. Hermes does not start the API server with a shorter one. It is not a Nous key and you do not buy it anywhere. `openssl rand -hex 32` prints a good one.
+
+> **Keep this private.** Anyone with the key can use every Hermes tool, including the terminal. If you set `API_SERVER_HOST=0.0.0.0`, allow port 8642 only from your Home Assistant machine, and never open it to the internet.
+
+**2. Restart the gateway and test the key** from the Hermes machine:
+
+```bash
+hermes gateway restart
+```
+
+If that command keeps running, leave it open and use a second terminal for the test:
+
+```bash
+curl -H "Authorization: Bearer YOUR_KEY" http://localhost:8642/v1/models
+```
+
+You should get JSON back. A `401` means the key does not match.
+
+**3. Install this integration** ([steps below](#installation)), then add it in **Settings → Devices & Services → Add Integration → Hermes Assistant** with your gateway URL and that same key.
+
+### Using a local model
+
+Choose the model in Hermes, not here. Run `hermes model`, pick **Custom endpoint**, and enter your server's address. For Ollama that is `http://localhost:11434/v1` with no key. Hermes needs a context window of at least 64,000 tokens and Ollama often starts with much less, so start it with `OLLAMA_CONTEXT_LENGTH=64000 ollama serve`. See the [Hermes provider guide](https://hermes-agent.nousresearch.com/docs/integrations/providers).
 
 ---
 
@@ -59,7 +102,7 @@ Gateway health sensors available in HA's entity picker:
 | LLM Provider | Current provider name | `enum` |
 
 ### 🔘 Control Buttons
-Available in HA's developer-tools → Services panel or as实体 buttons on a dashboard:
+Available in HA's developer-tools → Services panel or as buttons on a dashboard:
 
 | Button | Action |
 |--------|--------|
@@ -112,7 +155,7 @@ Three services for scripts and automations:
 │                   Hermes gateway                    │
 │                                                      │
 │  ┌──────────────────────────────────────────────────┐│
-│  │  api_server.py  — Express API platform           ││
+│  │  api_server.py  — API server platform            ││
 │  │  POST /v1/responses   → /v1/responses/stream     ││
 │  │  POST /v1/runs        → /v1/runs/{id}/events     ││
 │  │  GET  /health/detailed → resource + model status  ││
@@ -134,7 +177,7 @@ Three services for scripts and automations:
 
 - **Home Assistant** 2025.1.0 or later
 - **Hermes Agent** with the `api_server` platform enabled (port 8642)
-- **Hermes API key** set in your `~/.hermes/.env` as `HERMES_API_KEY`
+- **A gateway key** that you choose, set in `~/.hermes/.env` as `API_SERVER_KEY` (see [quick start](#quick-start))
 - Network access from HA to the Hermes gateway (same LAN or VPN)
 
 ---
@@ -148,27 +191,31 @@ Three services for scripts and automations:
 3. Go to **Settings → Devices & Services → Add Integration**
 4. Search for **Hermes Assistant** and configure:
    - **Gateway URL** — e.g. `http://<hermes-host>:8642` (the Hermes host)
-   - **API Key** — the value of `HERMES_API_KEY` from your Hermes `.env`
+   - **API Key** — the value of `API_SERVER_KEY` from your Hermes `.env`
    - **Name** — friendly label (default: "Hermes")
 
 ### Option B — Git (keep up to date)
 
+If `custom_components/hermes_assistant` already exists from an earlier install, delete that folder first. Your settings are stored elsewhere and are kept.
+
 ```bash
-cd $HA_CONFIG/custom_components
-git clone https://github.com/TopherMayor/hermes-home-assistant.git hermes_assistant
+cd $HA_CONFIG
+git clone https://github.com/TopherMayor/hermes-home-assistant.git
+mkdir -p custom_components
+ln -s ../hermes-home-assistant/custom_components/hermes_assistant custom_components/hermes_assistant
 ```
 
-Then pull updates with `git pull` and restart HA.
+Restart HA. To update later, run `git pull` in `$HA_CONFIG/hermes-home-assistant` and restart HA again.
 
 ---
 
 ## Configuration
 
 ### Gateway URL
-The base URL of your Hermes gateway. If Hermes runs on the same machine as HA, use `http://localhost:8642`. If Hermes is on another machine (e.g. your WSL/Proxmox host), use the LAN IP.
+The base URL of your Hermes gateway. If Hermes runs on the same machine as HA, use `http://localhost:8642`. If Hermes is on another machine (e.g. your WSL/Proxmox host), use the LAN IP, and set `API_SERVER_HOST=0.0.0.0` on the Hermes side: by default Hermes only listens to its own machine. If Home Assistant runs in a container without host networking, `localhost` means the container, so do the same there. (The official container install uses host networking.)
 
 ### API Key
-Found in your Hermes `~/.hermes/.env` as `HERMES_API_KEY`. This is the token sent as `Authorization: Bearer <key>` on every request.
+The password you chose as `API_SERVER_KEY` in `~/.hermes/.env` (at least 16 characters). It is required even for local models. This is the token sent as `Authorization: Bearer <key>` on every request.
 
 ### Optional: SSH for Restart Button
 If you want the **Restart Gateway** button to work, add these to the integration config:
@@ -274,13 +321,15 @@ curl http://<hermes-host>:8642/health
 # Or from WSL (Hermes host)
 curl http://localhost:8642/health
 ```
-If this fails, the API server platform is not running on Hermes. Enable it with `hermes gateway setup`.
+If this fails, the API server platform is not running on Hermes. Set `API_SERVER_ENABLED=true` and `API_SERVER_KEY` in `~/.hermes/.env`, then restart the gateway. A key shorter than 16 characters also stops the API server from starting; the gateway log says so. If it works on the Hermes machine but not from Home Assistant, set `API_SERVER_HOST=0.0.0.0` too, and read the [privacy note](#quick-start) first.
 
 ### "Invalid API key"
 ```bash
-curl -H "Authorization: Bearer YOUR_KEY" http://localhost:8642/health/detailed
+curl -H "Authorization: Bearer YOUR_KEY" http://localhost:8642/v1/models
 ```
-Should return JSON. If 401, the `HERMES_API_KEY` in `.env` is wrong or not set. Restart Hermes after changing the key.
+Should return JSON. If 401, the key does not match `API_SERVER_KEY` in `~/.hermes/.env`. Restart the gateway after changing it.
+
+The key saved in Home Assistant cannot be edited. If you added the integration with a wrong key, delete the Hermes entry in **Settings → Devices & Services** and add it again.
 
 ### Assist agent not appearing in Voice Assistant settings
 - Requires HA 2025.1.0 or later
@@ -290,7 +339,7 @@ Should return JSON. If 401, the `HERMES_API_KEY` in `.env` is wrong or not set. 
 ### Sensors stuck on "offline"
 - The coordinator retries with exponential backoff
 - If Hermes restarts, sensors recover automatically after the next successful poll
-- Run a **Health Check** button press to force a immediate retry
+- Run a **Health Check** button press to force an immediate retry
 
 ### Restart button not appearing
 - Requires `ssh_host` configured in the integration config

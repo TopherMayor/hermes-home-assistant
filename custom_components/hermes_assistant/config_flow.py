@@ -1,5 +1,6 @@
 """Config flow for Hermes Assistant integration."""
 
+import logging
 import os
 import re
 
@@ -8,8 +9,16 @@ from homeassistant import config_entries
 from homeassistant.const import CONF_NAME, CONF_URL
 
 # Re-use the HermesApiClient for connection testing
-from .api import HermesApiClient, HermesAuthError, HermesConnectionError
-from .const import DEFAULT_NAME, DEFAULT_PORT, DEFAULT_URL, DOMAIN
+from .api import (
+    HermesApiClient,
+    HermesApiError,
+    HermesAuthError,
+    HermesConnectionError,
+    api_key_from_env,
+)
+from .const import API_KEY_ENV, DEFAULT_NAME, DEFAULT_PORT, DEFAULT_URL, DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _validate_url(url: str) -> tuple[str, int]:
@@ -37,12 +46,33 @@ def _validate_url(url: str) -> tuple[str, int]:
     return url, port
 
 
+async def _async_test_connection(gateway_url: str, api_key: str, name: str) -> str | None:
+    """Check that the gateway is reachable and accepts the API key.
+
+    Returns None on success, or the error key to show in the form.
+    """
+    try:
+        await HermesApiClient(gateway_url, api_key, name).async_check_api_key()
+    except HermesAuthError:
+        return "invalid_auth"
+    except HermesConnectionError:
+        return "cannot_connect"
+    except (HermesApiError, ValueError) as err:
+        # Something answered, but not like a Hermes API server (error page, HTML, ...)
+        _LOGGER.warning("No Hermes API server at %s: %s", gateway_url, err)
+        return "cannot_connect"
+    except Exception:
+        _LOGGER.exception("Unexpected error while testing the Hermes gateway")
+        return "unknown"
+    return None
+
+
 class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignore[call-arg]
     """Config flow for Hermes Assistant.
 
     Supports three discovery modes:
     1. Manual — user provides gateway URL + API key
-    2. Environment — auto-detect from HERMES_API_KEY and HERMES_GATEWAY_URL env vars
+    2. Environment — auto-detect from API_SERVER_KEY and HERMES_GATEWAY_URL env vars
     3. Local scan — check localhost:8642 (default Hermes API server port)
     """
 
@@ -56,26 +86,18 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
             # Validate URL
             try:
                 gateway_url, _port = _validate_url(user_input.get(CONF_URL, ""))
-            except vol.Invalid as e:
-                errors[CONF_URL] = str(e)
+            except vol.Invalid:
+                errors[CONF_URL] = "invalid_url"
                 gateway_url = None
 
             if gateway_url and not errors:
                 # Test connection
-                api_key = user_input.get("api_key", os.getenv("HERMES_API_KEY", ""))
+                api_key = user_input.get("api_key") or api_key_from_env()
                 name = user_input.get(CONF_NAME, DEFAULT_NAME)
 
-                try:
-                    client = HermesApiClient(gateway_url, api_key, name)
-                    await client.async_get_health()
-                except HermesAuthError:
-                    # Auth failed — but gateway is reachable
-                    # Store and continue
-                    pass
-                except HermesConnectionError:
-                    errors["base"] = "cannot_connect"
-                except Exception as e:
-                    errors["base"] = f"unexpected_error: {e}"
+                error = await _async_test_connection(gateway_url, api_key, name)
+                if error:
+                    errors["base"] = error
 
             if not errors:
                 return self.async_create_entry(
@@ -93,10 +115,14 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
             {
                 vol.Optional(CONF_NAME, default=DEFAULT_NAME): str,
                 vol.Required(CONF_URL, default=os.getenv("HERMES_GATEWAY_URL", DEFAULT_URL)): str,
-                vol.Optional("api_key", default=os.getenv("HERMES_API_KEY", "")): str,
+                vol.Optional("api_key", default=api_key_from_env()): str,
                 vol.Optional("poll_interval", default=30): int,
             }
         )
+
+        if user_input is not None:
+            # Keep what the user typed when the form comes back with an error
+            data_schema = self.add_suggested_values_to_schema(data_schema, user_input)
 
         return self.async_show_form(
             step_id="user",
@@ -104,7 +130,7 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
             errors=errors,
             description_placeholders={
                 "default_port": str(DEFAULT_PORT),
-                "api_key_env": "HERMES_API_KEY",
+                "api_key_env": API_KEY_ENV,
                 "gateway_url_env": "HERMES_GATEWAY_URL",
             },
         )
@@ -112,10 +138,10 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
     async def async_step_env(self, user_input: dict | None = None):
         """Auto-detect configuration from environment variables.
 
-        This step is shown when HERMES_API_KEY is set but no config entry exists yet.
+        This step is shown when API_SERVER_KEY is set but no config entry exists yet.
         """
         gateway_url = os.getenv("HERMES_GATEWAY_URL", DEFAULT_URL)
-        api_key = os.getenv("HERMES_API_KEY", "")
+        api_key = api_key_from_env()
         name = os.getenv("HERMES_NAME", DEFAULT_NAME)
 
         try:
@@ -123,12 +149,8 @@ class HermesConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):  # type: ignor
         except vol.Invalid:
             return await self.async_step_user()
 
-        # Test connection
-        try:
-            client = HermesApiClient(url, api_key, name)
-            await client.async_get_health()
-        except (HermesConnectionError, HermesAuthError):
-            pass  # Fall through to manual
+        if await _async_test_connection(url, api_key, name):
+            return await self.async_step_user()
 
         return self.async_create_entry(
             title=name,
